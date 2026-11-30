@@ -1,14 +1,14 @@
 const columns = [
   'ID', 'Group', 'Name', 'Statement', 'Activity ID',
   'Owner', 'Threat / Opportunity', 'Type', 'Amount', 'Duration',
-  'Rating', 'Impact Rating', 'Mgmt. Factor', 'Priority Score',
+  'Likelihood', 'Impact', 'Mgmt. Factor', 'Priority Score',
   'Trigger', 'Strategy', 'Mitigation Plan / Comments',
 ];
 const exposureGroup = 'Exposure';
 const groups = [
   ['Identification', [1, 2, 3, 5, 4]],
   ['Impact', [6, 7, 8, 9]],
-  [exposureGroup, [10, 11, 12, 13]],
+  [exposureGroup, [11, 10, 12, 13]],
   ['Response', [14, 15, 16]],
 ];
 const wrappedColumns = new Set([2, 5, 14]);
@@ -36,20 +36,24 @@ const textChoices = {
 const impactTypeIndex = columns.indexOf('Type');
 const impactAmountIndex = columns.indexOf('Amount');
 const impactDurationIndex = columns.indexOf('Duration');
+const impactRatingIndex = columns.indexOf('Impact');
 const groupIndex = columns.indexOf('Group');
 const nameIndex = columns.indexOf('Name');
+const activityIdIndex = columns.indexOf('Activity ID');
 const strategyIndex = columns.indexOf('Strategy');
 const mitigationPlanIndex = columns.indexOf('Mitigation Plan / Comments');
 const removedIndex = columns.length;
 const eventIdIndex = removedIndex + 1;
 const pendingImpactTypes = new WeakMap();
 const impactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const impactThresholds = typeof riskMatrix === 'undefined' ? { cost: [], schedule: [] } : riskMatrix.severity;
 const labels = ['Very Low', 'Low', 'Medium', 'High', 'Very High'];
 const ratingCodes = ['VL', 'L', 'M', 'H', 'VH'];
 const codeColors = { VL: 'green', L: 'light-green', M: 'yellow', H: 'amber', VH: 'red' };
 const manageabilityColors = Object.fromEntries(ratingCodes.map((code, index) => [code, codeColors[ratingCodes.at(-index - 1)]]));
 const riskStorageKey = 'risk-register.rows';
-const titles = { register: 'Risk Register', matrix: 'Risk Matrix' };
+const scheduleStorageKey = 'risk-register.xer-schedule';
+const titles = { register: 'Risk Register', matrix: 'Risk Matrix', schedule: 'Schedule Activities' };
 const registerView = document.querySelector('#register-view');
 const toggleAll = document.querySelector('#toggle-all');
 const grid = document.querySelector('#grid');
@@ -58,6 +62,11 @@ const rowMenu = document.querySelector('#risk-row-menu');
 const editRiskButton = document.querySelector('#edit-risk');
 const removeRiskButton = document.querySelector('#remove-risk');
 const matrix = document.querySelector('#matrix');
+const scheduleView = document.querySelector('#schedule-view');
+const scheduleGrid = document.querySelector('#schedule-grid');
+const scheduleEmpty = document.querySelector('#schedule-empty');
+const scheduleActivityMenu = document.querySelector('#schedule-activity-menu');
+const toggleScheduleActivity = scheduleActivityMenu.querySelector('button');
 const notice = document.querySelector('#notice');
 const tabs = [...document.querySelectorAll('[data-view]')];
 const collapsedGroups = new Set();
@@ -67,7 +76,9 @@ const rowActionObserver = new ResizeObserver(positionRowActions);
 let menuRisk;
 let editingRisk;
 let registerSort;
-let view = 'register';
+let view = location.hash === '#schedule' ? 'schedule' : 'register';
+let importedSchedule;
+let selectedScheduleActivity;
 
 function append(parent, tag, text = '') {
   const element = document.createElement(tag);
@@ -92,7 +103,16 @@ function loadRiskRows() {
           (row.length === eventIdIndex && row[removedIndex] === true) ||
           (row.length === eventIdIndex + 1 && typeof row[removedIndex] === 'boolean' &&
             Number.isSafeInteger(row[eventIdIndex]))))
-      .map(row => row.length === 16 ? row.toSpliced(impactTypeIndex, 0, '') : row);
+      .map(row => {
+        const risk = row.length === 16 ? row.toSpliced(impactTypeIndex, 0, '') : row;
+        const type = matchChoice(impactTypes, risk[impactTypeIndex]);
+        if (type && !ratingCodes.includes(risk[impactRatingIndex])) {
+          const isAmount = type === 'Cost';
+          const estimate = formatImpactValue(risk[isAmount ? impactAmountIndex : impactDurationIndex], isAmount);
+          risk[impactRatingIndex] = impactForEstimate(estimate, isAmount);
+        }
+        return risk;
+      });
   } catch {
     return [];
   }
@@ -109,7 +129,7 @@ function saveRiskRows() {
 
 function priorityScore(row) {
   if (typeof riskMatrix === 'undefined') return '';
-  const impact = ratingCodes.indexOf(row[11]);
+  const impact = ratingCodes.indexOf(row[impactRatingIndex]);
   const likelihood = riskMatrix.matrix.find(item => item[3] === row[10]);
   const manageability = riskMatrix.matrix.find(item => item[11] === row[12]);
   if (impact < 0 || !likelihood || !manageability) return '';
@@ -195,6 +215,20 @@ function formatImpactValue(value, isAmount) {
   return rounded + ' cd';
 }
 
+function impactForEstimate(estimate, isAmount) {
+  if (!estimate) return '';
+  const thresholds = isAmount ? impactThresholds.cost : impactThresholds.schedule;
+  const magnitude = Math.abs(Number(estimate.replace(/[$,]| cd$/g, '')));
+  if (!magnitude || !thresholds.length) return '';
+  const level = thresholds.findIndex(limit => magnitude <= limit);
+  return level < 0 ? ratingCodes.at(-1) : ratingCodes[level];
+}
+
+function matrixEstimate(code, isAmount) {
+  const thresholds = isAmount ? impactThresholds.cost : impactThresholds.schedule;
+  return formatImpactValue(thresholds[ratingCodes.indexOf(code)], isAmount);
+}
+
 function impactSummary(risk) {
   const type = matchChoice(impactTypes, risk[impactTypeIndex]);
   if (!type) return '';
@@ -228,12 +262,14 @@ function riskRemovalAction(risk) {
   return complete ? 'Remove' : 'Delete';
 }
 
-function bindImpactFields(fields, risk, editing) {
+function bindImpactFields(fields, risk, editing, row) {
   const typeField = fields.get(impactTypeIndex);
   const amountField = fields.get(impactAmountIndex);
   const durationField = fields.get(impactDurationIndex);
-  const { input: select } = typeField;
+  const impactField = fields.get(impactRatingIndex);
+  const select = typeField?.input;
   const storedType = () => matchChoice(impactTypes, risk[impactTypeIndex]);
+  const currentType = () => select?.value ?? pendingImpactTypes.get(risk) ?? storedType();
   const storedValue = (index, isAmount) => formatImpactValue(risk[index], isAmount) ?? String(risk[index] ?? '');
   const validationMessage = (value, isAmount, required) => {
     if (value === null) return isAmount
@@ -245,10 +281,21 @@ function bindImpactFields(fields, risk, editing) {
     return '';
   };
   const updatePrint = () => {
+    if (!typeField) return;
     const type = storedType();
     typeField.printValue.textContent = type;
     amountField.printValue.textContent = type === 'Cost' ? storedValue(impactAmountIndex, true) : '';
     durationField.printValue.textContent = type === 'Schedule' ? storedValue(impactDurationIndex, false) : '';
+  };
+  const setImpact = code => {
+    risk[impactRatingIndex] = code;
+    if (impactField) {
+      impactField.input.value = code;
+      impactField.printValue.textContent = code;
+      setRiskColor(impactField.input, codeColors[code]);
+    }
+    const score = row.querySelector('.priority-score');
+    if (score) updatePriorityScore(score, risk);
   };
   const commit = (type, index, value) => {
     risk[impactTypeIndex] = type;
@@ -268,7 +315,7 @@ function bindImpactFields(fields, risk, editing) {
       return message;
     };
     const sync = () => {
-      const active = select.value === (isAmount ? 'Cost' : 'Schedule');
+      const active = currentType() === (isAmount ? 'Cost' : 'Schedule');
       input.required = editing && active;
       input.disabled = !active;
       input.value = input.disabled ? '' : storedValue(index, isAmount);
@@ -284,7 +331,10 @@ function bindImpactFields(fields, risk, editing) {
     input.addEventListener('input', () => {
       if (input.disabled) return;
       const value = formatImpactValue(input.value, isAmount);
-      if (!validate(value)) commit(select.value, index, value);
+      if (validate(value)) return;
+      const impact = impactForEstimate(value, isAmount);
+      if (impact) setImpact(impact);
+      commit(currentType(), index, value);
     });
     input.addEventListener('blur', () => {
       const message = validate(formatImpactValue(input.value, isAmount));
@@ -296,45 +346,76 @@ function bindImpactFields(fields, risk, editing) {
     });
     return sync;
   };
-  const syncAmount = bindValue(amountField, impactAmountIndex, true);
-  const syncDuration = bindValue(durationField, impactDurationIndex, false);
-  select.value = (editing ? pendingImpactTypes.get(risk) : undefined) ?? storedType();
-  syncAmount();
-  syncDuration();
+  const syncAmount = amountField && bindValue(amountField, impactAmountIndex, true);
+  const syncDuration = durationField && bindValue(durationField, impactDurationIndex, false);
+  const syncEstimates = () => {
+    syncAmount?.();
+    syncDuration?.();
+  };
+  if (select) select.value = (editing ? pendingImpactTypes.get(risk) : undefined) ?? storedType();
+  syncEstimates();
   updatePrint();
   if (!editing) return;
-  select.addEventListener('input', () => {
-    if (select.value === combinedImpactType) {
+  impactField?.input.addEventListener('input', () => {
+    const code = impactField.input.value;
+    setImpact(code);
+    const type = currentType();
+    const isAmount = type === 'Cost';
+    const index = isAmount ? impactAmountIndex : impactDurationIndex;
+    const estimate = matrixEstimate(code, isAmount);
+    if (type && !String(risk[index] ?? '').trim() && estimate) {
+      commit(type, index, estimate);
+      syncEstimates();
+    } else {
+      saveRiskRows();
+    }
+  });
+  select?.addEventListener('input', () => {
+    const type = select.value;
+    const code = risk[impactRatingIndex];
+    if (type === combinedImpactType) {
       const amount = formatImpactValue(risk[impactAmountIndex], true);
       const duration = formatImpactValue(risk[impactDurationIndex], false);
       splitImpactRisk(risk,
-        validationMessage(amount, true, true) ? '' : amount,
-        validationMessage(duration, false, true) ? '' : duration);
+        validationMessage(amount, true, true) ? matrixEstimate(code, true) : amount,
+        validationMessage(duration, false, true) ? matrixEstimate(code, false) : duration);
       return;
     }
-    const amountMessage = syncAmount();
-    const durationMessage = syncDuration();
-    const message = select.value === 'Cost' ? amountMessage : select.value === 'Schedule' ? durationMessage : '';
+    if (!type) {
+      commit('');
+      syncEstimates();
+      return;
+    }
+    const isAmount = type === 'Cost';
+    const index = isAmount ? impactAmountIndex : impactDurationIndex;
+    const value = formatImpactValue(risk[index], isAmount);
+    const estimate = value === '' ? matrixEstimate(code, isAmount) : value;
+    const message = validationMessage(estimate, isAmount, true);
     if (message) {
       commit('');
-      pendingImpactTypes.set(risk, select.value);
-      syncAmount();
-      syncDuration();
+      pendingImpactTypes.set(risk, type);
       notice.textContent = message;
-    } else if (select.value === 'Cost') {
-      commit('Cost', impactAmountIndex, formatImpactValue(amountField.input.value, true));
-    } else if (select.value === 'Schedule') {
-      commit('Schedule', impactDurationIndex, formatImpactValue(durationField.input.value, false));
     } else {
-      commit('');
+      commit(type, index, estimate);
     }
+    syncEstimates();
   });
+}
+
+function positionActionMenu(menu, button) {
+  const bounds = button.getBoundingClientRect();
+  menu.style.left = bounds.right + 6 + 'px';
+  menu.style.setProperty('--row-menu-top', bounds.top + 'px');
+}
+
+function formatRiskId(id) {
+  return 'R' + String(id).padStart(4, '0');
 }
 
 function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
   const removed = risk[removedIndex] === true;
   const editing = !removed && risk === editingRisk;
-  const displayId = 'R' + String(risk[0]).padStart(4, '0');
+  const displayId = formatRiskId(risk[0]);
   const row = append(body, 'tr');
   row.classList.toggle('removed-risk', removed);
   const action = append(rowActions, 'button');
@@ -348,9 +429,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
     editRiskButton.textContent = editing ? 'Done' : 'Edit';
     editRiskButton.disabled = removed;
     removeRiskButton.textContent = riskRemovalAction(risk);
-    const bounds = action.getBoundingClientRect();
-    rowMenu.style.left = bounds.right + 6 + 'px';
-    rowMenu.style.setProperty('--row-menu-top', bounds.top + 'px');
+    positionActionMenu(rowMenu, action);
   });
   rowActionButtons.push({ row, action, riskId: risk[0] });
   let nameInput;
@@ -382,6 +461,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
       const colors = index === 12 ? manageabilityColors : codeColors;
       const input = append(cell, type);
       input.hidden = removed;
+      if (index === activityIdIndex) input.setAttribute('list', 'schedule-activities');
       if (!editing) {
         if (type === 'select') input.disabled = true;
         else input.readOnly = true;
@@ -400,7 +480,8 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
       const printValue = append(cell, 'span', input.value);
       printValue.className = 'risk-print';
       if (!removed) printValue.setAttribute('aria-hidden', 'true');
-      if (index === impactTypeIndex || index === impactAmountIndex || index === impactDurationIndex) {
+      if (index === impactTypeIndex || index === impactAmountIndex || index === impactDurationIndex ||
+          index === impactRatingIndex) {
         impactFields.set(index, { input, printValue });
         return;
       }
@@ -418,7 +499,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
       if (index === nameIndex && risk[0] === focusedRiskId) nameInput = input;
     });
   }
-  if (impactFields.size) bindImpactFields(impactFields, risk, editing);
+  if (impactFields.size) bindImpactFields(impactFields, risk, editing, row);
   return nameInput;
 }
 
@@ -572,16 +653,17 @@ function renderMatrix({ matrix: ratings, scoreThresholds, severity }) {
     });
     return element;
   }
-  table('Impact severity', ['Impact', ...labels], [
-    ['Cost', ...severity[0]], ['Schedule', ...severity[1]],
+  table('Impact', ['Impact', ...labels], [
+    ['Cost', ...severity.cost.map(amount => impactCurrency.format(amount).replace(/\.00$/, ''))],
+    ['Schedule', ...severity.schedule.map(days => days + ' cd')],
     ['Code', ...ratingCodes],
   ], [null, null, ratingCodes.map(code => codeColors[code])]);
   const scoreColor = score => score <= scoreThresholds.green ? 'green' : score <= scoreThresholds.yellow ? 'yellow' : 'red';
-  const exposureTable = table('Acumen likelihood and score', ['Likelihood', 'Probability', 'Criteria', 'Code', ...labels],
+  const exposureTable = table('Likelihood', ['Likelihood', 'Probability', 'Criteria', 'Code', ...labels],
     ratings.map(row => [row[1], row[2], row[0], row[3], ...row.slice(4, 9)]),
     ratings.map(row => [null, null, codeColors[row[3]], ...row.slice(4, 9).map(scoreColor)]));
   exposureTable.className = 'exposure-matrix';
-  table('Manageability factor', ['Rating', ...ratings.map(row => row[10])], [
+  table('Manageability', ['Rating', ...ratings.map(row => row[10])], [
     ['Code', ...ratings.map(row => row[11])],
     ['Factor', ...ratings.map(row => row[12])],
   ], [ratings.map(row => manageabilityColors[row[11]])]);
@@ -589,18 +671,66 @@ function renderMatrix({ matrix: ratings, scoreThresholds, severity }) {
   matrix.replaceChildren(cards);
 }
 
+function updateScheduleActivityRow(row, button, activity) {
+  row.classList.toggle('removed-activity', activity.removed === true);
+  button.title = 'Actions for activity ' + activity.id + (activity.removed ? ' (removed)' : '');
+  button.setAttribute('aria-label', button.title);
+}
+
+function renderScheduleActivities() {
+  scheduleActivityMenu.hidePopover();
+  const activities = importedSchedule?.activities ?? [];
+  const riskIdsByActivity = new Map();
+  for (const risk of riskRows) {
+    if (risk[removedIndex] || risk[groupIndex] === 'Delete') continue;
+    const riskId = formatRiskId(risk[0]);
+    const activityIds = String(risk[activityIdIndex] ?? '').split(/[,;\r\n]+/);
+    for (const value of activityIds) {
+      const activityId = value.trim();
+      if (!activityId) continue;
+      const riskIds = riskIdsByActivity.get(activityId) ?? new Set();
+      riskIds.add(riskId);
+      riskIdsByActivity.set(activityId, riskIds);
+    }
+  }
+  const rows = document.createDocumentFragment();
+  for (const [index, activity] of activities.entries()) {
+    const row = append(rows, 'tr');
+    const actionCell = append(row, 'td');
+    actionCell.className = 'schedule-activity-actions';
+    const action = append(actionCell, 'button');
+    action.type = 'button';
+    action.className = 'round-action schedule-activity-action';
+    action.dataset.activityIndex = index;
+    action.popoverTargetElement = scheduleActivityMenu;
+    updateScheduleActivityRow(row, action, activity);
+    append(row, 'th', activity.id).scope = 'row';
+    append(row, 'td', activity.name);
+    append(row, 'td', [...(riskIdsByActivity.get(activity.id) ?? [])].join(', '));
+  }
+  scheduleGrid.querySelector('tbody').replaceChildren(rows);
+  scheduleGrid.hidden = activities.length === 0;
+  scheduleEmpty.hidden = activities.length > 0;
+}
+
 function render() {
   const title = document.querySelector('#view-title');
-  title.textContent = titles[view];
-  title.hidden = view === 'register';
-  for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
+  const showRegister = view === 'register';
   const showMatrix = view === 'matrix';
-  toggleAll.hidden = showMatrix;
-  registerView.hidden = showMatrix;
+  const showSchedule = view === 'schedule';
+  title.textContent = titles[view];
+  title.hidden = showRegister;
+  for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
+  toggleAll.hidden = !showRegister;
+  registerView.hidden = !showRegister;
   matrix.hidden = !showMatrix;
+  scheduleView.hidden = !showSchedule;
+  if (!filePreview) importXerButton.setAttribute('aria-expanded', String(showSchedule));
   notice.textContent = showMatrix && typeof riskMatrix === 'undefined' ? 'The risk matrix could not load.' : '';
-  if (showMatrix) rowMenu.hidePopover();
-  else renderRegister();
+  if (showRegister) renderRegister();
+  else rowMenu.hidePopover();
+  if (showSchedule) renderScheduleActivities();
+  else scheduleActivityMenu.hidePopover();
 }
 
 grid.addEventListener('scroll', () => {
@@ -643,10 +773,12 @@ function splitImpactRisk(risk, amount, duration) {
   scheduleRisk[impactTypeIndex] = 'Schedule';
   scheduleRisk[impactAmountIndex] = '';
   scheduleRisk[impactDurationIndex] = duration;
+  if (duration) scheduleRisk[impactRatingIndex] = impactForEstimate(duration, false) || scheduleRisk[impactRatingIndex];
 
   risk[impactTypeIndex] = 'Cost';
   risk[impactAmountIndex] = amount;
   risk[impactDurationIndex] = '';
+  if (amount) risk[impactRatingIndex] = impactForEstimate(amount, true) || risk[impactRatingIndex];
   if (risk[eventIdIndex] !== undefined) {
     for (const other of riskRows) {
       if (other !== risk && other[eventIdIndex] === risk[eventIdIndex]) {
@@ -734,24 +866,221 @@ for (const input of document.querySelectorAll('#project input')) {
     }
   });
 }
+const importXerButton = document.querySelector('#import-xer');
+const scheduleInputs = document.querySelector('#schedule-inputs');
+const reloadSchedules = document.querySelector('#reload-schedules');
+const xerSource = document.querySelector('#xer-source');
+const xerSelectorStatus = document.querySelector('#xer-selector-status');
+const scheduleActivities = document.querySelector('#schedule-activities');
+const filePreview = location.protocol === 'file:';
+let schedulesLoaded = false;
+
+if (filePreview) {
+  scheduleInputs.hidden = true;
+  importXerButton.removeAttribute('aria-controls');
+  importXerButton.removeAttribute('aria-expanded');
+}
+
+function updateActivitySuggestions() {
+  const options = document.createDocumentFragment();
+  for (const { id, name, removed } of importedSchedule.activities) {
+    if (removed) continue;
+    const option = append(options, 'option');
+    option.value = id;
+    option.label = name;
+  }
+  scheduleActivities.replaceChildren(options);
+}
+
+function setImportedSchedule(schedule) {
+  importedSchedule = schedule;
+  updateActivitySuggestions();
+  if (view === 'schedule') renderScheduleActivities();
+}
+
+function saveImportedSchedule() {
+  try {
+    window.localStorage.setItem(scheduleStorageKey, JSON.stringify(importedSchedule));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+scheduleGrid.addEventListener('click', event => {
+  const button = event.target.closest('.schedule-activity-action');
+  if (!button) return;
+  const activity = importedSchedule.activities[Number(button.dataset.activityIndex)];
+  selectedScheduleActivity = { activity, button, row: button.closest('tr') };
+  toggleScheduleActivity.textContent = activity.removed ? 'Reinstate' : 'Remove';
+  positionActionMenu(scheduleActivityMenu, button);
+});
+
+scheduleGrid.addEventListener('scroll', () => scheduleActivityMenu.hidePopover());
+
+toggleScheduleActivity.addEventListener('click', () => {
+  const { activity, button, row } = selectedScheduleActivity;
+  activity.removed = !activity.removed;
+  updateScheduleActivityRow(row, button, activity);
+  updateActivitySuggestions();
+  scheduleActivityMenu.hidePopover();
+  button.focus({ preventScroll: true });
+  const message = 'Activity ' + activity.id + (activity.removed ? ' removed.' : ' reinstated.');
+  notice.textContent = saveImportedSchedule() ? message : message + ' This change applies until you refresh or close this page.';
+});
+
+try {
+  const storedSchedule = JSON.parse(window.localStorage.getItem(scheduleStorageKey));
+  if (Array.isArray(storedSchedule?.activities)) setImportedSchedule(storedSchedule);
+} catch {
+  // A schedule can still be imported when browser storage is unavailable.
+}
+
+async function fetchXer(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response;
+}
+
+function showXerSources(schedules) {
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = schedules.length ? 'Select an XER file' : 'No XER files in this folder';
+  const groups = new Map();
+  const counts = new Map();
+  for (const { group, projectName, projectKey, dataDate, name } of schedules) {
+    if (!groups.has(group)) {
+      const optionGroup = document.createElement('optgroup');
+      optionGroup.label = group;
+      groups.set(group, optionGroup);
+    }
+    const [year, month, day] = dataDate.slice(0, 10).split('-');
+    const date = dataDate ? [month, day, year].join('/') : 'Unavailable';
+    const key = JSON.stringify([group, date]);
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    const option = append(groups.get(group), 'option', count === 1 ? date : date + ' (' + count + ')');
+    option.value = name;
+    option.title = [projectName, name].filter(Boolean).join(' · ');
+    option.dataset.projectKey = projectKey;
+  }
+  xerSource.replaceChildren(placeholder, ...groups.values());
+}
+
+async function loadSchedules() {
+  reloadSchedules.disabled = true;
+  xerSource.disabled = true;
+  xerSelectorStatus.textContent = 'Listing XER files…';
+  try {
+    const schedules = await (await fetchXer('/api/xer-files')).json();
+    showXerSources(schedules);
+    schedulesLoaded = true;
+    xerSource.disabled = schedules.length === 0;
+    xerSelectorStatus.textContent = schedules.length
+      ? schedules.length.toLocaleString() + ' XER files available.'
+      : 'Check the folder set in settings.ini.';
+  } catch (error) {
+    xerSelectorStatus.textContent = error.message;
+  } finally {
+    reloadSchedules.disabled = false;
+  }
+}
+
+scheduleInputs.addEventListener('toggle', () => {
+  if (scheduleInputs.open && !filePreview && !schedulesLoaded && !reloadSchedules.disabled) loadSchedules();
+});
+
+importXerButton.addEventListener('click', () => {
+  if (filePreview) {
+    window.open('http://127.0.0.1:3000/#schedule', '_blank', 'noopener');
+    return;
+  }
+  view = 'schedule';
+  render();
+  scheduleInputs.open = true;
+  scheduleInputs.querySelector('summary').focus();
+});
+if (!filePreview) scheduleInputs.open = true;
+reloadSchedules.addEventListener('click', loadSchedules);
+xerSource.addEventListener('change', () => {
+  const option = xerSource.selectedOptions[0];
+  if (!option?.value) return;
+  importSchedule(option.value, option.dataset.projectKey);
+});
+
+async function importSchedule(filename, projectKey) {
+  reloadSchedules.disabled = true;
+  xerSource.disabled = true;
+  xerSelectorStatus.textContent = 'Reading ' + filename + '…';
+  try {
+    const source = await fetchXer('/api/xer?name=' + encodeURIComponent(filename));
+    const projects = await xerImport.read(source);
+    let schedule = projects[0];
+    if (projectKey) {
+      schedule = projects.find(project => project.projectKey === projectKey);
+    } else if (projects.length > 1) {
+      const choices = projects.map(({ projectId }, index) => (index + 1) + '. ' + projectId);
+      const answer = window.prompt('Enter the number of the P6 project to import.\n' + choices.join('\n'));
+      if (answer === null) {
+        xerSelectorStatus.textContent = 'XER import canceled.';
+        return;
+      }
+      const projectNumber = Number(answer.trim());
+      schedule = Number.isInteger(projectNumber) ? projects[projectNumber - 1] : undefined;
+      if (!schedule) throw new Error('Choose one of the listed projects to import the XER.');
+    }
+    if (!schedule?.activities.length) throw new Error('No tasks or LOEs were found for the selected P6 project.');
+    if (importedSchedule?.projectId === schedule.projectId &&
+        (importedSchedule.projectKey == null || importedSchedule.projectKey === schedule.projectKey)) {
+      const removedIds = new Set(importedSchedule.activities.filter(activity => activity.removed)
+        .map(activity => activity.id));
+      for (const activity of schedule.activities) {
+        if (removedIds.has(activity.id)) activity.removed = true;
+      }
+    }
+    setImportedSchedule(schedule);
+    const message = 'Imported ' + schedule.activities.length.toLocaleString() +
+      ' activities from P6 project ' + schedule.projectId + '.';
+    xerSelectorStatus.textContent = saveImportedSchedule()
+      ? message
+      : message + ' Activity suggestions are available until you refresh or close this page.';
+  } catch (error) {
+    xerSelectorStatus.textContent = error.message;
+  } finally {
+    reloadSchedules.disabled = false;
+    xerSource.disabled = false;
+  }
+}
+
 document.querySelector('#print').addEventListener('click', () => window.print());
 document.querySelector('#export-acumen').addEventListener('click', () => {
   const risks = riskRows.filter(row => !row[removedIndex] && row[groupIndex] !== 'Delete' &&
     row.slice(1, columns.length).some((value, index) => index + 1 !== 13 && String(value ?? '').trim()));
-  const project = document.querySelector('#acumen-project').value.trim();
+  const projectKey = 'risk-register.acumen-project';
+  let project = '';
+  if (risks.some(row => /[^,;\s]/.test(row[activityIdIndex] ?? ''))) {
+    try {
+      project = window.localStorage.getItem(projectKey) ?? '';
+    } catch {
+      // Export works without browser storage.
+    }
+    const entry = window.prompt('Enter the Acumen Project ID for the activity links.', project);
+    if (entry === null) return;
+    project = entry.trim();
+  }
   try {
     const { bytes, estimatesToReview } = acumenExport.build(risks.map(row => ({
       id: row[0],
       eventId: row[eventIdIndex] ?? row[0],
       name: row[nameIndex],
-      activityIds: row[columns.indexOf('Activity ID')],
+      activityIds: row[activityIdIndex],
       owner: row[columns.indexOf('Owner')],
       eventType: matchChoice(textChoices['Threat / Opportunity'], row[columns.indexOf('Threat / Opportunity')]),
       impactType: matchChoice(impactTypes, row[impactTypeIndex]),
       amount: formatImpactValue(row[impactAmountIndex], true)?.replace(/[$,]/g, '') || '',
       duration: formatImpactValue(row[impactDurationIndex], false)?.split(' ')[0] || '',
-      likelihood: row[columns.indexOf('Rating')],
-      severity: row[columns.indexOf('Impact Rating')],
+      likelihood: row[columns.indexOf('Likelihood')],
+      severity: row[impactRatingIndex],
       mitigation: row[mitigationPlanIndex],
     })), project);
     const file = new Blob([bytes], {
@@ -767,6 +1096,13 @@ document.querySelector('#export-acumen').addEventListener('click', () => {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (project) {
+      try {
+        window.localStorage.setItem(projectKey, project);
+      } catch {
+        // Export works without browser storage.
+      }
+    }
     notice.textContent = estimatesToReview.length
       ? 'Review activity-level impact estimates in Acumen for ' + estimatesToReview.join(', ') + '.'
       : 'Acumen risk register downloaded.';

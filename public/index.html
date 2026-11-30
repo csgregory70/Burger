@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="./style.css">
   <script src="./risk-matrix.js" defer></script>
   <script src="./acumen-export.js" defer></script>
+  <script src="./xer-import.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -16,7 +17,10 @@
       <strong class="draft-label">DRAFT</strong>
     </div>
     <h1>Risk Register</h1>
-    <button id="export-acumen" type="button">Export to Acumen</button>
+    <div class="acumen-actions">
+      <button id="import-xer" type="button" aria-controls="schedule-view" aria-expanded="false">Import XER</button>
+      <button id="export-acumen" type="button">Export to Acumen</button>
+    </div>
     <button id="print" type="button">Print / Save PDF</button>
   </header>
   <main class="workspace">
@@ -36,11 +40,6 @@
         <input id="completed-by" name="completed-by" type="text">
         <span class="project-print" aria-hidden="true"></span>
       </div>
-      <div>
-        <label for="acumen-project">Acumen Project ID</label>
-        <input id="acumen-project" name="acumen-project" type="text">
-        <span class="project-print" aria-hidden="true"></span>
-      </div>
     </div>
     <nav aria-label="Workbook views">
       <div class="register-tab">
@@ -50,21 +49,52 @@
         <button type="button" data-view="register" aria-pressed="true">Risk Register</button>
       </div>
       <button type="button" data-view="matrix" aria-pressed="false">Risk Matrix</button>
+      <button type="button" data-view="schedule" aria-pressed="false">Schedule Activities</button>
     </nav>
     <section aria-labelledby="view-title">
       <h2 id="view-title" hidden>Risk Register</h2>
       <p id="notice" role="status"></p>
+      <datalist id="schedule-activities"></datalist>
       <div id="register-view">
         <button id="add-risk" class="round-action add-risk" type="button" aria-label="Add risk" aria-controls="grid" title="Add risk"></button>
         <div class="table-scroll" id="grid" tabindex="0" role="region" aria-labelledby="view-title"></div>
         <div id="risk-row-actions" role="group" aria-label="Risk row actions"></div>
-        <div id="risk-row-menu" popover>
+        <div id="risk-row-menu" class="row-action-menu" popover>
           <button id="edit-risk" type="button" autofocus>Edit</button>
           <button id="copy-risk" type="button">Copy</button>
           <button id="remove-risk" type="button">Remove</button>
         </div>
       </div>
       <div id="matrix" hidden></div>
+      <div id="schedule-view" hidden>
+        <details id="schedule-inputs">
+          <summary>Schedule inputs</summary>
+          <div id="schedule-picker-controls">
+            <button id="reload-schedules" type="button">Reload schedules</button>
+            <label for="xer-source">Schedule file
+              <select id="xer-source" disabled><option value="">Select an XER file</option></select>
+            </label>
+            <small id="xer-selector-status" role="status"></small>
+          </div>
+        </details>
+        <p id="schedule-empty">Import a P6 XER file to see schedule activities.</p>
+        <div class="table-scroll" id="schedule-grid" tabindex="0" role="region" aria-labelledby="view-title" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" class="schedule-activity-actions" aria-label="Actions"></th>
+                <th scope="col">Activity ID</th>
+                <th scope="col">Activity Name</th>
+                <th scope="col">Risk ID</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="schedule-activity-menu" class="row-action-menu" popover>
+          <button type="button" autofocus>Remove</button>
+        </div>
+      </div>
     </section>
   </main>
 </body>

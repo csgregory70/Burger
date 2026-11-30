@@ -25,7 +25,14 @@ body { margin: 0; }
 .header-brand img { display: block; width: 165px; max-width: 35vw; height: auto; }
 .draft-label { padding: 5px 9px; border: 1px solid #b59b60; border-radius: 4px; background: #faf7ef; color: #786332; font-size: 14px; letter-spacing: 2px; }
 .masthead h1 { flex: 1; min-width: 0; color: #627780; font-size: 1rem; font-weight: 400; text-align: center; }
+.acumen-actions { display: flex; gap: 16px; }
 .masthead button { flex-shrink: 0; padding: 10px; border: 1px solid #bacbd1; border-radius: 6px; background: #fff; color: #172c39; white-space: nowrap; }
+#schedule-inputs { padding: 1rem; margin-bottom: .75rem; border: 1px solid var(--line); border-radius: .55rem; background: white; }
+#schedule-inputs summary { cursor: pointer; }
+#schedule-picker-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; margin-top: .75rem; }
+#schedule-picker-controls label { display: grid; gap: .25rem; max-width: 100%; color: var(--muted); }
+#schedule-picker-controls button, #schedule-picker-controls select { min-height: 2.75rem; padding: .45rem .6rem; border: 1px solid #a3b1c1; border-radius: .35rem; background: white; color: var(--ink); font: inherit; }
+#xer-selector-status { color: var(--muted); }
 .workspace { max-width: 110rem; margin: 0 auto; padding: 1.5rem clamp(1rem, 3vw, 3rem); }
 h1, h2, p { margin: 0; }
 h2 { font-size: 1.35rem; }
@@ -45,7 +52,16 @@ nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--
 #notice { color: var(--muted); font-size: .9rem; }
 .table-scroll { overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: .55rem; }
 #register-view { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem; }
-#grid { max-height: 67vh; }
+#grid, #schedule-grid { max-height: 67vh; }
+#schedule-grid table { width: 100%; }
+#schedule-grid thead { position: sticky; top: 0; }
+#schedule-grid .schedule-activity-actions { width: 1%; }
+#schedule-grid .removed-activity { background: #e6e9ec; }
+#schedule-grid .removed-activity > :not(.schedule-activity-actions) {
+  color: #535d66;
+  font-style: italic;
+  text-decoration: line-through;
+}
 table { border-spacing: 0; color: #233343; text-align: left; font-size: .875rem; }
 .register { table-layout: fixed; width: var(--register-width, 178rem); }
 th, td { vertical-align: top; padding: .55rem .7rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-line; }
@@ -68,11 +84,11 @@ thead th { color: white; background: #435a70; }
 .add-risk::after { transform: rotate(90deg); }
 #risk-row-actions { position: absolute; left: 0; width: 2rem; pointer-events: none; }
 .risk-row-action { position: absolute; left: 0; visibility: hidden; pointer-events: auto; }
-.risk-row-action::before { content: ""; width: .23rem; height: .23rem; border-radius: 50%; background: currentColor; box-shadow: -.35rem 0 currentColor, .35rem 0 currentColor; }
-#risk-row-menu { position: fixed; inset: auto; top: min(var(--row-menu-top), calc(100dvh - 7rem)); margin: 0; padding: .25rem; border: 1px solid var(--line); border-radius: .35rem; background: white; color: var(--ink); box-shadow: 0 3px 12px #182c4230; }
-#risk-row-menu button { display: block; width: 100%; padding: .35rem .65rem; border: 0; border-radius: .2rem; background: transparent; color: inherit; text-align: left; }
-#risk-row-menu button:enabled:hover { background: #e8eff5; }
-#risk-row-menu button:disabled { color: var(--muted); cursor: default; }
+.risk-row-action::before, .schedule-activity-action::before { content: ""; width: .23rem; height: .23rem; border-radius: 50%; background: currentColor; box-shadow: -.35rem 0 currentColor, .35rem 0 currentColor; }
+.row-action-menu { position: fixed; inset: auto; top: min(var(--row-menu-top), calc(100dvh - 7rem)); margin: 0; padding: .25rem; border: 1px solid var(--line); border-radius: .35rem; background: white; color: var(--ink); box-shadow: 0 3px 12px #182c4230; }
+.row-action-menu button { display: block; width: 100%; padding: .35rem .65rem; border: 0; border-radius: .2rem; background: transparent; color: inherit; text-align: left; }
+.row-action-menu button:enabled:hover { background: #e8eff5; }
+.row-action-menu button:disabled { color: var(--muted); cursor: default; }
 .register input, .register select, .register textarea { display: block; width: 100%; padding: .25rem; border: 1px solid #a3b1c1; border-radius: .25rem; background: white; color: inherit; font: inherit; }
 .register input, .register select { height: calc(1lh + .5rem + 2px); }
 .register input[aria-invalid="true"] { border-color: #b42318; }
@@ -130,7 +146,7 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   .register .risk-id-cell { padding-top: calc(.55rem + .25rem + 1px); }
 }
 
-@media screen and (max-width: 600px) {
+@media screen and (max-width: 760px) {
   .masthead { flex-wrap: wrap; padding: 16px 5%; }
   .masthead h1 { order: 1; flex-basis: 100%; text-align: left; }
 }
@@ -140,14 +156,14 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   body { background: white; }
   .masthead { padding: 12px 0; }
   .masthead h1 { text-align: right; }
-  .masthead button, nav, #toggle-all, .add-risk, #risk-row-actions, #risk-row-menu, .register input, .register select, .register textarea { display: none; }
+  .masthead button, .acumen-actions, #schedule-inputs, nav, #toggle-all, .add-risk, #risk-row-actions, .row-action-menu, .schedule-activity-actions, .register input, .register select, .register textarea { display: none; }
   .risk-print { display: block; }
   #project input { display: none; }
   .project-print { display: block; overflow-wrap: anywhere; }
   .workspace { padding: 12px 0; }
   .table-scroll { overflow: visible; }
   #register-view { display: block; }
-  #grid { max-height: none; }
+  #grid, #schedule-grid { max-height: none; }
   .register, .matrix-card table { width: 100%; min-width: 0; }
   .matrix-card summary { display: block; }
   .matrix-card thead th { min-width: 3.75rem; }

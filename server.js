@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { listXerFiles, readXerFile } from './xer-library.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -27,6 +28,7 @@ const assets = new Map([
   ['/index.html', ['text/html; charset=utf-8', 'index.html']],
   ['/app.js', ['text/javascript; charset=utf-8', 'app.js']],
   ['/acumen-export.js', ['text/javascript; charset=utf-8', 'acumen-export.js']],
+  ['/xer-import.js', ['text/javascript; charset=utf-8', 'xer-import.js']],
   ['/style.css', ['text/css; charset=utf-8', 'style.css']],
   ['/psc-logo.jpg', ['image/jpeg', 'psc-logo.jpg']],
   ['/risk-matrix.js', ['text/javascript; charset=utf-8', 'risk-matrix.js']],
@@ -103,11 +105,33 @@ createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try {
-    const path = new URL(request.url, 'http://localhost').pathname;
+    const url = new URL(request.url, 'http://localhost');
+    const path = url.pathname;
     const asset = assets.get(path);
     if (asset && request.method === 'GET') {
       response.writeHead(200, { 'Content-Type': asset[0] });
       return response.end(asset[1]);
+    }
+    if (request.method === 'GET' && (path === '/api/xer-files' || path === '/api/xer')) {
+      const requestHost = (request.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+      if (!['127.0.0.1', 'localhost', '[::1]', host.toLowerCase()].includes(requestHost)) {
+        return json(response, 403, { error: 'XER files are available through the configured app address.' });
+      }
+      try {
+        if (path === '/api/xer-files') return json(response, 200, await listXerFiles());
+        const content = await readXerFile(url.searchParams.get('name'));
+        if (!content) return json(response, 404, { error: 'Select an XER file from the project list.' });
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+        return response.end(content);
+      } catch (error) {
+        if (path === '/api/xer-files' && ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) {
+          return json(response, 400, { error: 'The XER folder is unavailable. Check xer_folder in settings.ini.' });
+        }
+        if (path === '/api/xer' && ['ENOENT', 'EISDIR', 'EACCES', 'EPERM'].includes(error.code)) {
+          return json(response, 404, { error: 'This XER is unavailable. Reopen Import XER to refresh the list.' });
+        }
+        throw error;
+      }
     }
     if (path === '/api/risks' && request.method === 'GET') {
       return json(response, 200, list.all());
