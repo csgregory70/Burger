@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project Risk Register</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./risk-matrix.js" defer></script>
+  <script src="./acumen-export.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="header-brand">
+      <img src="./psc-logo.jpg" alt="PSC Primoris">
+      <strong class="draft-label">DRAFT</strong>
+    </div>
+    <h1>Risk Register</h1>
+    <button id="export-acumen" type="button">Export to Acumen</button>
+    <button id="print" type="button">Print / Save PDF</button>
+  </header>
+  <main class="workspace">
+    <div id="project" role="group" aria-label="Project details">
+      <div>
+        <label for="project-name">Project Name</label>
+        <input id="project-name" name="project-name" type="text">
+        <span class="project-print" aria-hidden="true"></span>
+      </div>
+      <div>
+        <label for="date-completed">Date Completed</label>
+        <input id="date-completed" name="date-completed" type="date">
+        <span class="project-print" aria-hidden="true"></span>
+      </div>
+      <div>
+        <label for="completed-by">Completed By</label>
+        <input id="completed-by" name="completed-by" type="text">
+        <span class="project-print" aria-hidden="true"></span>
+      </div>
+      <div>
+        <label for="acumen-project">Acumen Project ID</label>
+        <input id="acumen-project" name="acumen-project" type="text">
+        <span class="project-print" aria-hidden="true"></span>
+      </div>
+    </div>
+    <nav aria-label="Workbook views">
+      <div class="register-tab">
+        <button id="toggle-all" type="button" aria-controls="grid" aria-expanded="true" aria-label="Collapse all column groups" title="Collapse all column groups">
+          <span class="disclosure-arrow" aria-hidden="true"></span>
+        </button>
+        <button type="button" data-view="register" aria-pressed="true">Risk Register</button>
+      </div>
+      <button type="button" data-view="matrix" aria-pressed="false">Risk Matrix</button>
+    </nav>
+    <section aria-labelledby="view-title">
+      <h2 id="view-title" hidden>Risk Register</h2>
+      <p id="notice" role="status"></p>
+      <div id="register-view">
+        <button id="add-risk" class="round-action add-risk" type="button" aria-label="Add risk" aria-controls="grid" title="Add risk"></button>
+        <div class="table-scroll" id="grid" tabindex="0" role="region" aria-labelledby="view-title"></div>
+        <div id="risk-row-actions" role="group" aria-label="Risk row actions"></div>
+        <div id="risk-row-menu" popover>
+          <button id="edit-risk" type="button" autofocus>Edit</button>
+          <button id="copy-risk" type="button">Copy</button>
+          <button id="remove-risk" type="button">Remove</button>
+        </div>
+      </div>
+      <div id="matrix" hidden></div>
+    </section>
+  </main>
+</body>
+</html>
