@@ -36,7 +36,12 @@
       </div>
     </div>
     <nav aria-label="Workbook views">
-      <button type="button" data-view="register" aria-pressed="true">Risk Register</button>
+      <div class="register-tab">
+        <button id="toggle-all" type="button" aria-controls="grid" aria-expanded="true" aria-label="Collapse all column groups" title="Collapse all column groups">
+          <span class="disclosure-arrow" aria-hidden="true"></span>
+        </button>
+        <button type="button" data-view="register" aria-pressed="true">Risk Register</button>
+      </div>
       <button type="button" data-view="matrix" aria-pressed="false">Risk Matrix</button>
     </nav>
     <section aria-labelledby="view-title">

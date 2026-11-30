@@ -37,7 +37,9 @@ const impactTypeIndex = columns.indexOf('Type');
 const impactAmountIndex = columns.indexOf('Amount');
 const impactDurationIndex = columns.indexOf('Duration');
 const groupIndex = columns.indexOf('Group');
+const nameIndex = columns.indexOf('Name');
 const strategyIndex = columns.indexOf('Strategy');
+const mitigationPlanIndex = columns.indexOf('Mitigation Plan / Comments');
 const removedIndex = columns.length;
 const pendingImpactTypes = new WeakMap();
 const impactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -48,6 +50,7 @@ const manageabilityColors = Object.fromEntries(ratingCodes.map((code, index) => 
 const riskStorageKey = 'risk-register.rows';
 const titles = { register: 'Risk Register', matrix: 'Risk Matrix' };
 const registerView = document.querySelector('#register-view');
+const toggleAll = document.querySelector('#toggle-all');
 const grid = document.querySelector('#grid');
 const rowActions = document.querySelector('#risk-row-actions');
 const rowMenu = document.querySelector('#risk-row-menu');
@@ -121,6 +124,11 @@ function updatePriorityScore(cell, risk) {
   setRiskColor(cell, score >= 20 ? 'red' : score >= 10 ? 'yellow' : score > 0 ? 'green' : '');
 }
 
+function renderPriorityScore(cell, risk) {
+  cell.className = 'analysis-value priority-score';
+  updatePriorityScore(cell, risk);
+}
+
 function matchChoice(choices, value) {
   const text = String(value ?? '').trim().toLowerCase();
   return choices.find(choice => choice.toLowerCase() === text) ?? '';
@@ -182,6 +190,20 @@ function formatImpactValue(value, isAmount) {
   let rounded = BigInt(sign + (whole || '0'));
   if (/^[5-9]/.test(fraction)) rounded += sign ? -1n : 1n;
   return rounded + ' cd';
+}
+
+function impactSummary(risk) {
+  const type = matchChoice(impactTypes, risk[impactTypeIndex]);
+  if (!type) return '';
+  const isAmount = type === 'Cost';
+  const value = formatImpactValue(risk[isAmount ? impactAmountIndex : impactDurationIndex], isAmount);
+  return value ? type + ' ' + value : type;
+}
+
+function responseSummary(risk) {
+  const strategy = matchChoice(textChoices.Strategy, risk[strategyIndex]);
+  const plan = String(risk[mitigationPlanIndex] ?? '').trim();
+  return [strategy, plan].filter(Boolean).join(' - ');
 }
 
 function riskRemovalAction(risk) {
@@ -334,20 +356,26 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
   id.scope = 'row';
   id.className = 'risk-id-cell';
   for (const group of visibleGroups) {
-    if (!group.expanded) append(row, 'td');
+    if (!group.expanded) {
+      const cell = append(row, 'td');
+      if (group.label === 'Identification') cell.textContent = risk[nameIndex] ?? '';
+      if (group.label === 'Impact') cell.textContent = impactSummary(risk);
+      if (group.label === exposureGroup) renderPriorityScore(cell, risk);
+      if (group.label === 'Response') cell.textContent = responseSummary(risk);
+      continue;
+    }
     group.indices.forEach(index => {
       const label = columns[index];
       const cell = append(row, 'td');
       if (index === 13) {
-        cell.className = 'analysis-value priority-score';
-        updatePriorityScore(cell, risk);
+        renderPriorityScore(cell, risk);
         return;
       }
       const rating = index >= 10 && index <= 12;
       const fieldChoices = textChoices[label];
       const choices = rating ? ratingCodes : fieldChoices;
       const wraps = wrappedColumns.has(index);
-      const type = choices ? 'select' : wraps || index === 3 || index === 16 ? 'textarea' : 'input';
+      const type = choices ? 'select' : wraps || index === 3 || index === mitigationPlanIndex ? 'textarea' : 'input';
       const colors = index === 12 ? manageabilityColors : codeColors;
       const input = append(cell, type);
       input.hidden = removed;
@@ -384,7 +412,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
         }
         saveRiskRows();
       });
-      if (index === 2 && risk[0] === focusedRiskId) nameInput = input;
+      if (index === nameIndex && risk[0] === focusedRiskId) nameInput = input;
     });
   }
   if (impactFields.size) bindImpactFields(impactFields, risk, editing);
@@ -396,7 +424,7 @@ function positionRowActions() {
   const viewport = grid.getBoundingClientRect();
   const top = grid.querySelector('thead').getBoundingClientRect().bottom;
   const bottom = viewport.top + grid.clientTop + grid.clientHeight;
-  rowActions.style.top = top - viewport.top + 'px';
+  rowActions.style.top = top - registerView.getBoundingClientRect().top + 'px';
   rowActions.style.height = Math.max(0, bottom - top) + 'px';
   for (const { row, action } of rowActionButtons) {
     const bounds = row.getBoundingClientRect();
@@ -418,9 +446,14 @@ function renderRegister(focusGroup, focusedRiskId) {
   let visibleColumns = 0;
   const visibleGroups = groups.map(([label, indices]) => {
     const expanded = !collapsedGroups.has(label);
-    return { label, expanded, indices: expanded ? indices : [], widths: expanded ? indices.map(index => widths[index]) : [10] };
+    const collapsedWidth = label === exposureGroup ? 7 : label === 'Response' ? widths[mitigationPlanIndex] : 10;
+    const groupWidths = expanded ? indices.map(index => widths[index]) : [collapsedWidth];
+    return { label, expanded, indices: expanded ? indices : [], widths: groupWidths };
   });
   const hasExpandedGroups = visibleGroups.some(group => group.expanded);
+  toggleAll.setAttribute('aria-expanded', String(hasExpandedGroups));
+  toggleAll.title = hasExpandedGroups ? 'Collapse all column groups' : 'Expand all column groups';
+  toggleAll.setAttribute('aria-label', toggleAll.title);
   for (const { label, expanded, widths: columnWidths } of [{ widths: [widths[0]] }, ...visibleGroups]) {
     const colgroup = append(table, 'colgroup');
     for (const width of columnWidths) {
@@ -441,25 +474,8 @@ function renderRegister(focusGroup, focusedRiskId) {
   riskId.rowSpan = hasExpandedGroups ? 2 : 1;
   const idLabel = append(riskId, 'div');
   idLabel.className = 'risk-id-label';
-  const toggleLabel = hasExpandedGroups ? 'Collapse all column groups' : 'Expand all column groups';
-  const toggle = append(idLabel, 'button');
-  appendDisclosureArrow(toggle);
   append(idLabel, 'span', columns[0]);
   appendColumnSort(riskId, columns[0], 0, idLabel);
-  toggle.id = 'toggle-all';
-  toggle.type = 'button';
-  toggle.title = toggleLabel;
-  toggle.setAttribute('aria-label', toggleLabel);
-  toggle.setAttribute('aria-expanded', String(hasExpandedGroups));
-  toggle.addEventListener('click', () => {
-    if (hasExpandedGroups) {
-      for (const [label] of groups) collapsedGroups.add(label);
-    } else {
-      collapsedGroups.clear();
-    }
-    renderRegister();
-    document.querySelector('#toggle-all').focus({ preventScroll: true });
-  });
   let buttonToFocus;
   for (const group of visibleGroups) {
     const { label, expanded, widths, indices } = group;
@@ -469,6 +485,7 @@ function renderRegister(focusGroup, focusedRiskId) {
     cell.colSpan = widths.length;
     if (!expanded && hasExpandedGroups) cell.rowSpan = 2;
     const button = append(cell, 'button');
+    if (label === exposureGroup) button.className = 'exposure-toggle';
     button.type = 'button';
     button.setAttribute('aria-expanded', String(expanded));
     appendDisclosureArrow(button);
@@ -573,6 +590,7 @@ function render() {
   title.hidden = view === 'register';
   for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   const showMatrix = view === 'matrix';
+  toggleAll.hidden = showMatrix;
   registerView.hidden = showMatrix;
   matrix.hidden = !showMatrix;
   notice.textContent = showMatrix && typeof riskMatrix === 'undefined' ? 'The risk matrix could not load.' : '';
@@ -583,6 +601,15 @@ function render() {
 grid.addEventListener('scroll', () => {
   rowMenu.hidePopover();
   positionRowActions();
+});
+
+toggleAll.addEventListener('click', () => {
+  if (collapsedGroups.size === groups.length) {
+    collapsedGroups.clear();
+  } else {
+    for (const [label] of groups) collapsedGroups.add(label);
+  }
+  renderRegister();
 });
 
 function finishEditing() {

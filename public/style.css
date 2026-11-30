@@ -57,8 +57,10 @@ thead th { color: white; background: #435a70; }
 .register .risk-id-heading { vertical-align: middle; }
 .register .risk-id-cell { background: #fff; }
 .risk-id-label { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }
-#toggle-all { flex: 0 0 1.5rem; min-height: 1.5rem; padding: 0; border: 0; border-radius: .25rem; background: transparent; color: inherit; }
-#toggle-all:hover { background: #435a70; }
+#toggle-all { display: grid; align-self: center; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: .25rem; }
+#toggle-all:hover { background: #e8eff5; }
+.register-tab { display: flex; }
+#toggle-all:not([hidden]) + [data-view="register"] { padding-inline-start: .25rem; }
 .round-action { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: .16rem solid currentColor; border-radius: 50%; background: white; color: var(--ink); }
 .round-action:hover { background: var(--ink); color: white; border-color: var(--ink); }
 .add-risk { margin-top: .35rem; }
@@ -97,6 +99,7 @@ thead th { color: white; background: #435a70; }
 .register .group-heading { padding: 0; vertical-align: middle; }
 .group-heading button { display: flex; align-items: center; gap: .4rem; width: 100%; padding: .55rem .7rem; border: 0; background: transparent; color: inherit; font-weight: inherit; text-align: left; }
 .group-heading button:hover { background: #435a70; }
+.group-heading .exposure-toggle { white-space: nowrap; }
 .group-heading button:focus-visible { outline-offset: -3px; }
 .disclosure-arrow { display: inline-block; flex: 0 0 .6rem; width: .6rem; height: .6rem; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); vertical-align: middle; }
 button[aria-expanded="true"] > .disclosure-arrow,
