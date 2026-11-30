@@ -114,6 +114,7 @@ button[aria-expanded="true"] > .disclosure-arrow,
 .matrix-card table th, .matrix-card table td { border: 1px solid #8495a5; text-align: center; vertical-align: middle; }
 .matrix-card thead th { min-width: 5.5rem; }
 .exposure-matrix thead th:nth-child(-n+2) { width: 6rem; }
+.exposure-matrix tr > :nth-child(2) { white-space: nowrap; }
 .exposure-matrix thead th:nth-child(3) { min-width: 7rem; }
 .exposure-matrix thead th:nth-child(n+4) { width: 5.5rem; }
 .exposure-matrix tbody td:nth-child(3) { text-align: left; }
