@@ -79,6 +79,6 @@ const riskMatrix = {
   "scoreThresholds": { "green": 8, "yellow": 16 },
   "severity": [
     ["$5,000,000", "$10,000,000", "$15,000,000", "$20,000,000", "$25,000,000"],
-    ["20 days", "40 days", "60 days", "80 days", "100 days"]
+    ["20 cd", "40 cd", "60 cd", "80 cd", "100 cd"]
   ]
 };
