@@ -24,35 +24,18 @@
     <button id="print" type="button">Print / Save PDF</button>
   </header>
   <main class="workspace">
-    <div id="project" role="group" aria-label="Project details">
-      <div>
-        <label for="project-name">Project Name</label>
-        <input id="project-name" name="project-name" type="text">
-        <span class="project-print" aria-hidden="true"></span>
-      </div>
-      <div>
-        <label for="date-completed">Date Completed</label>
-        <input id="date-completed" name="date-completed" type="date">
-        <span class="project-print" aria-hidden="true"></span>
-      </div>
-      <div>
-        <label for="completed-by">Completed By</label>
-        <input id="completed-by" name="completed-by" type="text">
-        <span class="project-print" aria-hidden="true"></span>
-      </div>
-    </div>
     <nav aria-label="Workbook views">
+      <button type="button" data-view="schedule" aria-pressed="false">Mapping</button>
       <div class="register-tab">
         <button id="toggle-all" type="button" aria-controls="grid" aria-expanded="true" aria-label="Collapse all column groups" title="Collapse all column groups">
           <span class="disclosure-arrow" aria-hidden="true"></span>
         </button>
-        <button type="button" data-view="register" aria-pressed="true">Risk Register</button>
+        <button type="button" data-view="register" aria-pressed="true">Register</button>
       </div>
-      <button type="button" data-view="matrix" aria-pressed="false">Risk Matrix</button>
-      <button type="button" data-view="schedule" aria-pressed="false">Schedule Activities</button>
+      <button type="button" data-view="matrix" aria-pressed="false">Matrix</button>
     </nav>
     <section aria-labelledby="view-title">
-      <h2 id="view-title" hidden>Risk Register</h2>
+      <h2 id="view-title" hidden>Register</h2>
       <p id="notice" role="status"></p>
       <datalist id="schedule-activities"></datalist>
       <div id="register-view">
@@ -67,22 +50,42 @@
       </div>
       <div id="matrix" hidden></div>
       <div id="schedule-view" hidden>
-        <details id="schedule-inputs">
-          <summary>Schedule inputs</summary>
-          <div id="schedule-picker-controls">
-            <button id="reload-schedules" type="button">Reload schedules</button>
-            <label for="xer-source">Schedule file
-              <select id="xer-source" disabled><option value="">Select an XER file</option></select>
-            </label>
-            <small id="xer-selector-status" role="status"></small>
-          </div>
-        </details>
+        <div class="schedule-panels">
+          <details id="schedule-inputs">
+            <summary>Schedule inputs</summary>
+            <div id="schedule-picker-controls">
+              <button id="reload-schedules" type="button">Reload schedules</button>
+              <label for="xer-source">Schedule file
+                <select id="xer-source" disabled><option value="">Select an XER file</option></select>
+              </label>
+              <small id="xer-selector-status" role="status"></small>
+            </div>
+          </details>
+          <details id="schedule-uncertainty" open>
+            <summary>Uncertainty &amp; Shape</summary>
+            <div class="uncertainty-controls">
+              <label for="duration-uncertainty">Duration
+                <select id="duration-uncertainty" data-uncertainty="duration" disabled></select>
+              </label>
+              <label for="cost-uncertainty">Cost
+                <select id="cost-uncertainty" data-uncertainty="cost" disabled></select>
+              </label>
+              <label for="schedule-wide-shape">Shape
+                <select id="schedule-wide-shape" data-uncertainty="shape" disabled></select>
+              </label>
+            </div>
+          </details>
+        </div>
         <p id="schedule-empty">Import a P6 XER file to see schedule activities.</p>
         <div class="table-scroll" id="schedule-grid" tabindex="0" role="region" aria-labelledby="view-title" hidden>
           <table>
             <thead>
               <tr>
-                <th scope="col" class="schedule-activity-actions" aria-label="Actions"></th>
+                <th scope="col" class="schedule-activity-actions" aria-label="Actions">
+                  <button id="toggle-all-wbs" type="button" aria-controls="schedule-grid" aria-expanded="true" hidden>
+                    <span class="disclosure-arrow" aria-hidden="true"></span>
+                  </button>
+                </th>
                 <th scope="col">Activity ID</th>
                 <th scope="col">Activity Name</th>
                 <th scope="col">Risk ID</th>

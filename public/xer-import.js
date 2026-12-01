@@ -1,15 +1,34 @@
 const xerImport = (() => {
   const columns = new Map([
     ['PROJECT', ['proj_id', 'proj_short_name']],
-    ['TASK', ['proj_id', 'task_code', 'task_name', 'task_type']],
+    ['TASK', ['proj_id', 'task_code', 'task_name', 'task_type', 'task_id', 'target_drtn_hr_cnt', 'clndr_id', 'wbs_id']],
+    ['PROJWBS', ['proj_id', 'wbs_id', 'parent_wbs_id', 'wbs_short_name', 'wbs_name', 'seq_num']],
+    ['CALENDAR', ['clndr_id', 'base_clndr_id', 'day_hr_cnt']],
+    ['TASKRSRC', ['proj_id', 'task_id', 'target_cost']],
+    ['PROJCOST', ['proj_id', 'task_id', 'target_cost']],
   ]);
   const importedTypes = new Set(['TT_Task', 'TT_LOE']);
+  const number = value => value && Number.isFinite(Number(value)) ? Number(value) : null;
+
+  function calendarHoursPerDay(id, calendars) {
+    const visited = new Set();
+    while (calendars.has(id) && !visited.has(id)) {
+      visited.add(id);
+      const { hoursPerDay, baseId } = calendars.get(id);
+      if (hoursPerDay > 0) return hoursPerDay;
+      id = baseId;
+    }
+    return null;
+  }
 
   function parse(content) {
     if (!content.startsWith('ERMHDR\t')) throw new Error('Select a Primavera P6 XER project file.');
 
     const projectNames = new Map();
     const activitiesByProject = new Map();
+    const wbsByProject = new Map();
+    const budgetByTask = new Map();
+    const calendars = new Map();
     let table;
     let positions;
     let complete = false;
@@ -24,21 +43,49 @@ const xerImport = (() => {
         positions = undefined;
         continue;
       }
-      const required = columns.get(table);
-      if (!required) continue;
+      const wanted = columns.get(table);
+      if (!wanted) continue;
       if (marker === '%F\t') {
         const headers = line.slice(3).split('\t');
-        positions = required.map(column => headers.indexOf(column));
-        if (positions.includes(-1)) throw new Error('The XER is missing required ' + table + ' fields.');
+        positions = wanted.map(column => headers.indexOf(column));
+        if ((table === 'PROJECT' || table === 'TASK') && positions.slice(0, 4).includes(-1)) {
+          throw new Error('The XER is missing required ' + table + ' fields.');
+        }
       } else if (marker === '%R\t' && positions) {
         const fields = line.slice(3).split('\t');
-        const [projectId, code, name, type] = positions.map(index => fields[index]?.trim() ?? '');
+        const values = positions.map(index => fields[index]?.trim() ?? '');
+        if (table === 'PROJWBS') {
+          const [projectId, id, parentId, code, name, order] = values;
+          if (projectId && id) {
+            const groups = wbsByProject.get(projectId) ?? [];
+            groups.push({ id, parentId, code, name, order: number(order) });
+            wbsByProject.set(projectId, groups);
+          }
+          continue;
+        }
+        if (table === 'CALENDAR') {
+          const [id, baseId, hours] = values;
+          if (id) calendars.set(id, { baseId, hoursPerDay: number(hours) });
+          continue;
+        }
+        if (table === 'TASKRSRC' || table === 'PROJCOST') {
+          const [projectId, taskId, value] = values;
+          const cost = number(value);
+          if (projectId && taskId && cost !== null) {
+            const key = projectId + '\t' + taskId;
+            budgetByTask.set(key, (budgetByTask.get(key) ?? 0) + cost);
+          }
+          continue;
+        }
+        const [projectId, code, name, type, taskId, duration, calendarId, wbsId] = values;
         if (!projectId || !code) continue;
         if (table === 'PROJECT') {
           projectNames.set(projectId, code);
         } else {
           const activities = activitiesByProject.get(projectId) ?? new Map();
-          if (importedTypes.has(type)) activities.set(code, { id: code, name });
+          if (importedTypes.has(type)) activities.set(code, {
+            id: code, name, taskId, calendarId, wbsId, originalDurationHours: number(duration),
+          });
           activitiesByProject.set(projectId, activities);
         }
       }
@@ -49,7 +96,16 @@ const xerImport = (() => {
     return [...activitiesByProject].map(([projectId, activities]) => ({
       projectKey: projectId,
       projectId: projectNames.get(projectId) ?? projectId,
-      activities: [...activities.values()],
+      wbs: wbsByProject.get(projectId) ?? [],
+      activities: [...activities.values()].map(({ taskId, calendarId, ...activity }) => {
+        const hoursPerDay = calendarHoursPerDay(calendarId, calendars);
+        const hours = activity.originalDurationHours;
+        return {
+          ...activity,
+          originalDurationDays: hours === 0 ? 0 : hours > 0 && hoursPerDay ? hours / hoursPerDay : null,
+          totalCost: budgetByTask.get(projectId + '\t' + taskId) ?? null,
+        };
+      }),
     }));
   }
 

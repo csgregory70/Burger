@@ -7,10 +7,11 @@ const columns = [
 const exposureGroup = 'Exposure';
 const groups = [
   ['Identification', [1, 2, 3, 5, 4]],
-  ['Impact', [6, 7, 8, 9]],
-  [exposureGroup, [11, 10, 12, 13]],
+  [exposureGroup, [6, 7, 11, 10, 12, 13]],
+  ['Impact', [8, 9]],
   ['Response', [14, 15, 16]],
 ];
+const analysisColumns = new Set([10, 11, 12, 13]);
 const wrappedColumns = new Set([2, 5, 14]);
 const impactTypes = ['Cost', 'Schedule'];
 const combinedImpactType = 'Cost and Schedule';
@@ -37,6 +38,7 @@ const impactTypeIndex = columns.indexOf('Type');
 const impactAmountIndex = columns.indexOf('Amount');
 const impactDurationIndex = columns.indexOf('Duration');
 const impactRatingIndex = columns.indexOf('Impact');
+const threatOpportunityIndex = columns.indexOf('Threat / Opportunity');
 const groupIndex = columns.indexOf('Group');
 const nameIndex = columns.indexOf('Name');
 const activityIdIndex = columns.indexOf('Activity ID');
@@ -46,14 +48,17 @@ const removedIndex = columns.length;
 const eventIdIndex = removedIndex + 1;
 const pendingImpactTypes = new WeakMap();
 const impactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const impactThresholds = typeof riskMatrix === 'undefined' ? { cost: [], schedule: [] } : riskMatrix.severity;
+const scheduleShapes = ['Triangle', 'Normal', 'Uniform', 'BetaPert', 'TriGen'];
+const uncertaintyChoices = ['Very Conservative', 'Conservative', 'Realistic', 'Aggressive', 'Very Aggressive'];
+const collapsedWbs = new Set();
+const removedScheduleIds = new Set();
 const labels = ['Very Low', 'Low', 'Medium', 'High', 'Very High'];
 const ratingCodes = ['VL', 'L', 'M', 'H', 'VH'];
 const codeColors = { VL: 'green', L: 'light-green', M: 'yellow', H: 'amber', VH: 'red' };
 const manageabilityColors = Object.fromEntries(ratingCodes.map((code, index) => [code, codeColors[ratingCodes.at(-index - 1)]]));
 const riskStorageKey = 'risk-register.rows';
 const scheduleStorageKey = 'risk-register.xer-schedule';
-const titles = { register: 'Risk Register', matrix: 'Risk Matrix', schedule: 'Schedule Activities' };
+const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping' };
 const registerView = document.querySelector('#register-view');
 const toggleAll = document.querySelector('#toggle-all');
 const grid = document.querySelector('#grid');
@@ -103,16 +108,7 @@ function loadRiskRows() {
           (row.length === eventIdIndex && row[removedIndex] === true) ||
           (row.length === eventIdIndex + 1 && typeof row[removedIndex] === 'boolean' &&
             Number.isSafeInteger(row[eventIdIndex]))))
-      .map(row => {
-        const risk = row.length === 16 ? row.toSpliced(impactTypeIndex, 0, '') : row;
-        const type = matchChoice(impactTypes, risk[impactTypeIndex]);
-        if (type && !ratingCodes.includes(risk[impactRatingIndex])) {
-          const isAmount = type === 'Cost';
-          const estimate = formatImpactValue(risk[isAmount ? impactAmountIndex : impactDurationIndex], isAmount);
-          risk[impactRatingIndex] = impactForEstimate(estimate, isAmount);
-        }
-        return risk;
-      });
+      .map(row => row.length === 16 ? row.toSpliced(impactTypeIndex, 0, '') : row);
   } catch {
     return [];
   }
@@ -143,18 +139,26 @@ function setRiskColor(element, color) {
 
 function updatePriorityScore(cell, risk) {
   const score = priorityScore(risk);
-  cell.textContent = score;
+  cell.textContent = cell.classList.contains('exposure-summary') ? exposureSummary(risk, score) : score;
   setRiskColor(cell, score >= 20 ? 'red' : score >= 10 ? 'yellow' : score > 0 ? 'green' : '');
 }
 
-function renderPriorityScore(cell, risk) {
+function renderPriorityScore(cell, risk, collapsed = false) {
   cell.className = 'analysis-value priority-score';
+  if (collapsed) cell.classList.add('exposure-summary');
   updatePriorityScore(cell, risk);
 }
 
 function matchChoice(choices, value) {
   const text = String(value ?? '').trim().toLowerCase();
   return choices.find(choice => choice.toLowerCase() === text) ?? '';
+}
+
+function exposureSummary(risk, score) {
+  const classification = matchChoice(textChoices['Threat / Opportunity'], risk[threatOpportunityIndex]);
+  return [classification === 'Opportunity' ? 'Oppr' : classification, score]
+    .filter(value => value !== '')
+    .join(' - ');
 }
 
 function sortedRiskRows() {
@@ -215,18 +219,64 @@ function formatImpactValue(value, isAmount) {
   return rounded + ' cd';
 }
 
-function impactForEstimate(estimate, isAmount) {
-  if (!estimate) return '';
-  const thresholds = isAmount ? impactThresholds.cost : impactThresholds.schedule;
-  const magnitude = Math.abs(Number(estimate.replace(/[$,]| cd$/g, '')));
-  if (!magnitude || !thresholds.length) return '';
-  const level = thresholds.findIndex(limit => magnitude <= limit);
-  return level < 0 ? ratingCodes.at(-1) : ratingCodes[level];
+function parseActivityIds(value) {
+  return String(value ?? '').split(/[,;\r\n]+/).map(id => id.trim()).filter(Boolean);
 }
 
-function matrixEstimate(code, isAmount) {
-  const thresholds = isAmount ? impactThresholds.cost : impactThresholds.schedule;
-  return formatImpactValue(thresholds[ratingCodes.indexOf(code)], isAmount);
+function activeActivityLinks(value) {
+  const ids = parseActivityIds(value);
+  const active = ids.filter(id => !removedScheduleIds.has(id));
+  return active.length === ids.length ? String(value ?? '') : active.join(', ');
+}
+
+function impactBaseline(risk, isAmount) {
+  const ids = new Set(parseActivityIds(activeActivityLinks(risk[activityIdIndex])));
+  if (!ids.size || !importedSchedule) return null;
+  const field = isAmount ? 'totalCost' : 'originalDurationDays';
+  let total = 0;
+  for (const activity of importedSchedule.activities) {
+    if (!ids.has(activity.id) || activity.removed) continue;
+    const value = activity[field];
+    if (!Number.isFinite(value) || value < 0) return null;
+    total += value;
+    ids.delete(activity.id);
+    if (!ids.size) return total > 0 ? total : null;
+  }
+  return null;
+}
+
+function estimateNumber(estimate) {
+  return Number(estimate.replace(/[$,]| cd$/g, ''));
+}
+
+function impactFromEstimate(estimate, isAmount, baseline) {
+  if (!baseline || !estimate || typeof riskMatrix === 'undefined') return '';
+  const [lowMin, lowMax, mediumMax, veryHighMin] = riskMatrix.severity[isAmount ? 'cost' : 'schedule'];
+  const percent = Math.abs(estimateNumber(estimate)) / baseline * 100;
+  const tolerance = 1e-10;
+  if (percent < lowMin - tolerance) return 'VL';
+  if (percent <= lowMax + tolerance) return 'L';
+  if (percent <= mediumMax + tolerance) return 'M';
+  return percent < veryHighMin - tolerance ? 'H' : 'VH';
+}
+
+function estimateFromImpact(risk, code, isAmount) {
+  const level = ratingCodes.indexOf(code);
+  if (level < 0 || typeof riskMatrix === 'undefined') return '';
+  const baseline = impactBaseline(risk, isAmount);
+  if (!baseline) return '';
+  const [lowMin, lowMax, mediumMax, veryHighMin] = riskMatrix.severity[isAmount ? 'cost' : 'schedule'];
+  const percent = [lowMin / 2, lowMax, mediumMax, (mediumMax + veryHighMin) / 2, veryHighMin][level];
+  const current = formatImpactValue(risk[isAmount ? impactAmountIndex : impactDurationIndex], isAmount);
+  const sign = current && estimateNumber(current) < 0 ? -1 : 1;
+  const raw = baseline * (percent / 100);
+  const precision = isAmount ? 100 : 1;
+  for (const units of [Math.round(raw * precision), Math.floor(raw * precision), Math.ceil(raw * precision)]) {
+    if (!units) continue;
+    const estimate = formatImpactValue((sign * units / precision).toFixed(isAmount ? 2 : 0), isAmount);
+    if (impactFromEstimate(estimate, isAmount, baseline) === code) return estimate;
+  }
+  return '';
 }
 
 function impactSummary(risk) {
@@ -267,6 +317,8 @@ function bindImpactFields(fields, risk, editing, row) {
   const amountField = fields.get(impactAmountIndex);
   const durationField = fields.get(impactDurationIndex);
   const impactField = fields.get(impactRatingIndex);
+  const collapsedImpact = row.querySelector('.impact-summary');
+  const collapsedExposure = row.querySelector('.exposure-summary');
   const select = typeField?.input;
   const storedType = () => matchChoice(impactTypes, risk[impactTypeIndex]);
   const currentType = () => select?.value ?? pendingImpactTypes.get(risk) ?? storedType();
@@ -280,12 +332,13 @@ function bindImpactFields(fields, risk, editing, row) {
     }
     return '';
   };
-  const updatePrint = () => {
-    if (!typeField) return;
+  const updateImpactDisplay = () => {
     const type = storedType();
-    typeField.printValue.textContent = type;
-    amountField.printValue.textContent = type === 'Cost' ? storedValue(impactAmountIndex, true) : '';
-    durationField.printValue.textContent = type === 'Schedule' ? storedValue(impactDurationIndex, false) : '';
+    if (typeField) typeField.printValue.textContent = type;
+    if (amountField) amountField.printValue.textContent = type === 'Cost' ? storedValue(impactAmountIndex, true) : '';
+    if (durationField) durationField.printValue.textContent = type === 'Schedule' ? storedValue(impactDurationIndex, false) : '';
+    if (collapsedImpact) collapsedImpact.textContent = impactSummary(risk);
+    if (collapsedExposure) updatePriorityScore(collapsedExposure, risk);
   };
   const setImpact = code => {
     risk[impactRatingIndex] = code;
@@ -293,9 +346,9 @@ function bindImpactFields(fields, risk, editing, row) {
       impactField.input.value = code;
       impactField.printValue.textContent = code;
       setRiskColor(impactField.input, codeColors[code]);
+      const score = row.querySelector('.priority-score');
+      if (score) updatePriorityScore(score, risk);
     }
-    const score = row.querySelector('.priority-score');
-    if (score) updatePriorityScore(score, risk);
   };
   const commit = (type, index, value) => {
     risk[impactTypeIndex] = type;
@@ -303,7 +356,7 @@ function bindImpactFields(fields, risk, editing, row) {
     if (type !== 'Cost') risk[impactAmountIndex] = '';
     if (type !== 'Schedule') risk[impactDurationIndex] = '';
     pendingImpactTypes.delete(risk);
-    updatePrint();
+    updateImpactDisplay();
     saveRiskRows();
   };
   const bindValue = ({ input }, index, isAmount) => {
@@ -332,8 +385,8 @@ function bindImpactFields(fields, risk, editing, row) {
       if (input.disabled) return;
       const value = formatImpactValue(input.value, isAmount);
       if (validate(value)) return;
-      const impact = impactForEstimate(value, isAmount);
-      if (impact) setImpact(impact);
+      const code = impactFromEstimate(value, isAmount, impactBaseline(risk, isAmount));
+      if (code) setImpact(code);
       commit(currentType(), index, value);
     });
     input.addEventListener('blur', () => {
@@ -354,31 +407,36 @@ function bindImpactFields(fields, risk, editing, row) {
   };
   if (select) select.value = (editing ? pendingImpactTypes.get(risk) : undefined) ?? storedType();
   syncEstimates();
-  updatePrint();
+  updateImpactDisplay();
   if (!editing) return;
   impactField?.input.addEventListener('input', () => {
     const code = impactField.input.value;
     setImpact(code);
     const type = currentType();
-    const isAmount = type === 'Cost';
-    const index = isAmount ? impactAmountIndex : impactDurationIndex;
-    const estimate = matrixEstimate(code, isAmount);
-    if (type && !String(risk[index] ?? '').trim() && estimate) {
-      commit(type, index, estimate);
-      syncEstimates();
-    } else {
+    if (type && code) {
+      const isAmount = type === 'Cost';
+      const estimate = estimateFromImpact(risk, code, isAmount);
+      if (estimate) {
+        commit(type, isAmount ? impactAmountIndex : impactDurationIndex, estimate);
+        syncEstimates();
+        return;
+      }
       saveRiskRows();
+      notice.textContent = impactBaseline(risk, isAmount)
+        ? 'This impact band has no nonzero estimate at the supported precision.'
+        : 'Link activities with a ' + (isAmount ? 'budgeted cost' : 'planned duration') + ' to calculate the estimate.';
+      return;
     }
+    saveRiskRows();
   });
   select?.addEventListener('input', () => {
     const type = select.value;
-    const code = risk[impactRatingIndex];
     if (type === combinedImpactType) {
       const amount = formatImpactValue(risk[impactAmountIndex], true);
       const duration = formatImpactValue(risk[impactDurationIndex], false);
       splitImpactRisk(risk,
-        validationMessage(amount, true, true) ? matrixEstimate(code, true) : amount,
-        validationMessage(duration, false, true) ? matrixEstimate(code, false) : duration);
+        validationMessage(amount, true, true) ? estimateFromImpact(risk, risk[impactRatingIndex], true) : amount,
+        validationMessage(duration, false, true) ? estimateFromImpact(risk, risk[impactRatingIndex], false) : duration);
       return;
     }
     if (!type) {
@@ -388,15 +446,15 @@ function bindImpactFields(fields, risk, editing, row) {
     }
     const isAmount = type === 'Cost';
     const index = isAmount ? impactAmountIndex : impactDurationIndex;
-    const value = formatImpactValue(risk[index], isAmount);
-    const estimate = value === '' ? matrixEstimate(code, isAmount) : value;
-    const message = validationMessage(estimate, isAmount, true);
+    const stored = formatImpactValue(risk[index], isAmount);
+    const value = stored === '' ? estimateFromImpact(risk, risk[impactRatingIndex], isAmount) : stored;
+    const message = validationMessage(value, isAmount, true);
     if (message) {
       commit('');
       pendingImpactTypes.set(risk, type);
       notice.textContent = message;
     } else {
-      commit(type, index, estimate);
+      commit(type, index, value);
     }
     syncEstimates();
   });
@@ -441,9 +499,13 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
     if (!group.expanded) {
       const cell = append(row, 'td');
       if (group.label === 'Identification') cell.textContent = risk[nameIndex] ?? '';
-      if (group.label === 'Impact') cell.textContent = impactSummary(risk);
-      if (group.label === exposureGroup) renderPriorityScore(cell, risk);
+      if (group.label === 'Impact') {
+        cell.className = 'impact-summary';
+        cell.textContent = impactSummary(risk);
+      }
+      if (group.label === exposureGroup) renderPriorityScore(cell, risk, true);
       if (group.label === 'Response') cell.textContent = responseSummary(risk);
+      cell.classList.add('collapsed-summary');
       continue;
     }
     group.indices.forEach(index => {
@@ -473,7 +535,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
       }
       if (type === 'textarea') input.rows = 2;
       if (wraps) input.className = 'wrapped-value';
-      const storedValue = risk[index];
+      const storedValue = index === activityIdIndex ? activeActivityLinks(risk[index]) : risk[index];
       input.value = fieldChoices ? matchChoice(fieldChoices, storedValue) : storedValue;
       if (rating) setRiskColor(input, colors[input.value]);
       input.setAttribute('aria-label', label + ' for risk ' + displayId);
@@ -486,9 +548,14 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
         return;
       }
       if (!editing) return;
+      if (index === activityIdIndex) {
+        input.addEventListener('blur', () => {
+          input.value = activeActivityLinks(risk[index]);
+        });
+      }
       input.addEventListener('input', () => {
         risk[index] = input.value;
-        printValue.textContent = input.value;
+        printValue.textContent = index === activityIdIndex ? activeActivityLinks(input.value) : input.value;
         if (rating) {
           setRiskColor(input, colors[input.value]);
           const score = row.querySelector('.priority-score');
@@ -525,12 +592,13 @@ function renderRegister(focusGroup, focusedRiskId) {
   rowActions.replaceChildren();
   const table = document.createElement('table');
   table.className = 'register';
+  table.classList.toggle('has-collapsed-groups', collapsedGroups.size > 0);
   const widths = [7.5, 15, 16, 24, 9, 12, 11, 9, 9, 9, 9, 9, 9, 9, 13, 9, 24];
   let tableWidth = 0;
   let visibleColumns = 0;
   const visibleGroups = groups.map(([label, indices]) => {
     const expanded = !collapsedGroups.has(label);
-    const collapsedWidth = label === exposureGroup ? 7 : label === 'Response' ? widths[mitigationPlanIndex] : 10;
+    const collapsedWidth = label === exposureGroup ? 11 : label === 'Response' ? widths[mitigationPlanIndex] : 10;
     const groupWidths = expanded ? indices.map(index => widths[index]) : [collapsedWidth];
     return { label, expanded, indices: expanded ? indices : [], widths: groupWidths };
   });
@@ -538,12 +606,12 @@ function renderRegister(focusGroup, focusedRiskId) {
   toggleAll.setAttribute('aria-expanded', String(hasExpandedGroups));
   toggleAll.title = hasExpandedGroups ? 'Collapse all column groups' : 'Expand all column groups';
   toggleAll.setAttribute('aria-label', toggleAll.title);
-  for (const { label, expanded, widths: columnWidths } of [{ widths: [widths[0]] }, ...visibleGroups]) {
+  for (const { indices, widths: columnWidths } of [{ widths: [widths[0]] }, ...visibleGroups]) {
     const colgroup = append(table, 'colgroup');
-    for (const width of columnWidths) {
+    for (const [offset, width] of columnWidths.entries()) {
       const column = append(colgroup, 'col');
       column.style.width = width + 'rem';
-      if (label === exposureGroup && expanded) column.className = 'analysis-column';
+      if (analysisColumns.has(indices?.[offset])) column.className = 'analysis-column';
     }
     tableWidth += columnWidths.reduce((sum, width) => sum + width, 0);
     visibleColumns += columnWidths.length;
@@ -584,10 +652,11 @@ function renderRegister(focusGroup, focusedRiskId) {
       const column = columns[index];
       const heading = append(labelsRow, 'th', column);
       heading.scope = 'col';
-      if (label === exposureGroup) {
+      const analysisColumn = analysisColumns.has(index);
+      if (analysisColumn) {
         heading.className = 'analysis-heading';
       }
-      if (label === exposureGroup || index === groupIndex || index === strategyIndex) {
+      if (analysisColumn || index === groupIndex || index === strategyIndex) {
         appendColumnSort(heading, column, index);
       }
     });
@@ -653,11 +722,17 @@ function renderMatrix({ matrix: ratings, scoreThresholds, severity }) {
     });
     return element;
   }
+  const impactBands = ([lowMin, lowMax, mediumMax, veryHighMin], unit) => [
+    'Under ' + lowMin + unit, lowMin + unit + ' through ' + lowMax + unit,
+    'Over ' + lowMax + unit + ' through ' + mediumMax + unit,
+    'Over ' + mediumMax + unit + ' and under ' + veryHighMin + unit,
+    veryHighMin + unit + ' or more',
+  ];
   table('Impact', ['Impact', ...labels], [
-    ['Cost', ...severity.cost.map(amount => impactCurrency.format(amount).replace(/\.00$/, ''))],
-    ['Schedule', ...severity.schedule.map(days => days + ' cd')],
     ['Code', ...ratingCodes],
-  ], [null, null, ratingCodes.map(code => codeColors[code])]);
+    ['Cost (% of budgeted cost)', ...impactBands(severity.cost, '%')],
+    ['Schedule (% increase over planned duration)', ...impactBands(severity.schedule, '%')],
+  ], [ratingCodes.map(code => codeColors[code])]).className = 'impact-matrix';
   const scoreColor = score => score <= scoreThresholds.green ? 'green' : score <= scoreThresholds.yellow ? 'yellow' : 'red';
   const exposureTable = table('Likelihood', ['Likelihood', 'Probability', 'Criteria', 'Code', ...labels],
     ratings.map(row => [row[1], row[2], row[0], row[3], ...row.slice(4, 9)]),
@@ -677,6 +752,92 @@ function updateScheduleActivityRow(row, button, activity) {
   button.setAttribute('aria-label', button.title);
 }
 
+function groupScheduleRows(rows, activities, wbs) {
+  const toggleAllWbs = document.querySelector('#toggle-all-wbs');
+  toggleAllWbs.hidden = !wbs?.length || !activities.length;
+  toggleAllWbs.onclick = null;
+  if (toggleAllWbs.hidden) return rows;
+  const definitions = new Map(wbs.map(group => [group.id, group]));
+  const root = { children: new Map(), activities: [] };
+  const groupButtons = new Map();
+  [...rows.children].forEach((row, index) => {
+    const path = [];
+    const visited = new Set();
+    let group = definitions.get(activities[index].wbsId);
+    while (group && !visited.has(group.id)) {
+      path.unshift(group);
+      visited.add(group.id);
+      group = definitions.get(group.parentId);
+    }
+    if (!path.length) path.push({ id: 'unassigned', name: 'Unassigned WBS' });
+    let node = root;
+    for (const definition of path) {
+      if (!node.children.has(definition.id)) {
+        node.children.set(definition.id, { ...definition, children: new Map(), activities: [] });
+      }
+      node = node.children.get(definition.id);
+    }
+    node.activities.push(row);
+  });
+
+  function setVisibility(node, hidden) {
+    node.row.hidden = hidden;
+    const hideChildren = hidden || collapsedWbs.has(node.id);
+    for (const activity of node.activities) activity.hidden = hideChildren;
+    for (const child of node.children.values()) setVisibility(child, hideChildren);
+  }
+
+  const grouped = document.createDocumentFragment();
+  const columnCount = [...scheduleGrid.querySelector('thead tr').cells].reduce((total, cell) => total + cell.colSpan, 0);
+  const hasExpandedGroups = () => [...groupButtons.keys()].some(id => !collapsedWbs.has(id));
+  function updateToggleAll() {
+    const expanded = hasExpandedGroups();
+    toggleAllWbs.setAttribute('aria-expanded', String(expanded));
+    toggleAllWbs.title = expanded ? 'Collapse all WBS groups' : 'Expand all WBS groups';
+    toggleAllWbs.setAttribute('aria-label', toggleAllWbs.title);
+  }
+  function appendGroup(node, depth) {
+    node.row = append(grouped, 'tr');
+    node.row.className = 'wbs-group';
+    const cell = append(node.row, 'th');
+    cell.colSpan = columnCount;
+    const button = append(cell, 'button');
+    groupButtons.set(node.id, button);
+    button.type = 'button';
+    button.style.paddingInlineStart = (0.7 + depth) + 'rem';
+    button.setAttribute('aria-expanded', String(!collapsedWbs.has(node.id)));
+    appendDisclosureArrow(button);
+    append(button, 'span', [...new Set([node.code, node.name].filter(Boolean))].join(' — ') || node.id);
+    button.addEventListener('click', () => {
+      if (collapsedWbs.has(node.id)) collapsedWbs.delete(node.id);
+      else collapsedWbs.add(node.id);
+      button.setAttribute('aria-expanded', String(!collapsedWbs.has(node.id)));
+      setVisibility(node, false);
+      updateToggleAll();
+    });
+    grouped.append(...node.activities);
+    const children = [...node.children.values()].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+    for (const child of children) appendGroup(child, depth + 1);
+  }
+  const groups = [...root.children.values()].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+  for (const group of groups) {
+    appendGroup(group, 0);
+    setVisibility(group, false);
+  }
+  toggleAllWbs.onclick = () => {
+    const collapse = hasExpandedGroups();
+    for (const [id, button] of groupButtons) {
+      if (collapse) collapsedWbs.add(id);
+      else collapsedWbs.delete(id);
+      button.setAttribute('aria-expanded', String(!collapse));
+    }
+    for (const group of groups) setVisibility(group, false);
+    updateToggleAll();
+  };
+  updateToggleAll();
+  return grouped;
+}
+
 function renderScheduleActivities() {
   scheduleActivityMenu.hidePopover();
   const activities = importedSchedule?.activities ?? [];
@@ -684,10 +845,7 @@ function renderScheduleActivities() {
   for (const risk of riskRows) {
     if (risk[removedIndex] || risk[groupIndex] === 'Delete') continue;
     const riskId = formatRiskId(risk[0]);
-    const activityIds = String(risk[activityIdIndex] ?? '').split(/[,;\r\n]+/);
-    for (const value of activityIds) {
-      const activityId = value.trim();
-      if (!activityId) continue;
+    for (const activityId of parseActivityIds(risk[activityIdIndex])) {
       const riskIds = riskIdsByActivity.get(activityId) ?? new Set();
       riskIds.add(riskId);
       riskIdsByActivity.set(activityId, riskIds);
@@ -708,7 +866,7 @@ function renderScheduleActivities() {
     append(row, 'td', activity.name);
     append(row, 'td', [...(riskIdsByActivity.get(activity.id) ?? [])].join(', '));
   }
-  scheduleGrid.querySelector('tbody').replaceChildren(rows);
+  scheduleGrid.querySelector('tbody').replaceChildren(groupScheduleRows(rows, activities, importedSchedule?.wbs));
   scheduleGrid.hidden = activities.length === 0;
   scheduleEmpty.hidden = activities.length > 0;
 }
@@ -719,7 +877,7 @@ function render() {
   const showMatrix = view === 'matrix';
   const showSchedule = view === 'schedule';
   title.textContent = titles[view];
-  title.hidden = showRegister;
+  title.hidden = !showMatrix;
   for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   toggleAll.hidden = !showRegister;
   registerView.hidden = !showRegister;
@@ -773,12 +931,10 @@ function splitImpactRisk(risk, amount, duration) {
   scheduleRisk[impactTypeIndex] = 'Schedule';
   scheduleRisk[impactAmountIndex] = '';
   scheduleRisk[impactDurationIndex] = duration;
-  if (duration) scheduleRisk[impactRatingIndex] = impactForEstimate(duration, false) || scheduleRisk[impactRatingIndex];
 
   risk[impactTypeIndex] = 'Cost';
   risk[impactAmountIndex] = amount;
   risk[impactDurationIndex] = '';
-  if (amount) risk[impactRatingIndex] = impactForEstimate(amount, true) || risk[impactRatingIndex];
   if (risk[eventIdIndex] !== undefined) {
     for (const other of riskRows) {
       if (other !== risk && other[eventIdIndex] === risk[eventIdIndex]) {
@@ -848,32 +1004,30 @@ for (const tab of tabs) {
     render();
   });
 }
-for (const input of document.querySelectorAll('#project input')) {
-  const key = 'risk-register.' + input.name;
-  const printValue = input.nextElementSibling;
-  try {
-    input.value = window.localStorage.getItem(key) ?? '';
-  } catch {
-    // The browser can restrict storage when the page is opened as a local file.
-  }
-  printValue.textContent = input.value;
-  input.addEventListener('input', () => {
-    printValue.textContent = input.value;
-    try {
-      window.localStorage.setItem(key, input.value);
-    } catch {
-      // Editing and printing still work without storage.
-    }
-  });
-}
 const importXerButton = document.querySelector('#import-xer');
 const scheduleInputs = document.querySelector('#schedule-inputs');
+const uncertaintySelects = [...document.querySelectorAll('#schedule-uncertainty select')];
 const reloadSchedules = document.querySelector('#reload-schedules');
 const xerSource = document.querySelector('#xer-source');
 const xerSelectorStatus = document.querySelector('#xer-selector-status');
 const scheduleActivities = document.querySelector('#schedule-activities');
 const filePreview = location.protocol === 'file:';
 let schedulesLoaded = false;
+
+for (const select of uncertaintySelects) {
+  const key = select.dataset.uncertainty;
+  const choices = key === 'shape' ? scheduleShapes : uncertaintyChoices;
+  for (const choice of ['', ...choices]) append(select, 'option', choice).value = choice;
+  select.addEventListener('change', () => {
+    importedSchedule.uncertainty ??= {};
+    importedSchedule.uncertainty[key] = select.value;
+    if (key === 'shape') {
+      for (const activity of importedSchedule.activities) activity.shape = select.value;
+      renderScheduleActivities();
+    }
+    if (!saveImportedSchedule()) notice.textContent = 'This selection applies until you refresh or close this page.';
+  });
+}
 
 if (filePreview) {
   scheduleInputs.hidden = true;
@@ -883,8 +1037,12 @@ if (filePreview) {
 
 function updateActivitySuggestions() {
   const options = document.createDocumentFragment();
+  removedScheduleIds.clear();
   for (const { id, name, removed } of importedSchedule.activities) {
-    if (removed) continue;
+    if (removed) {
+      removedScheduleIds.add(id);
+      continue;
+    }
     const option = append(options, 'option');
     option.value = id;
     option.label = name;
@@ -893,7 +1051,12 @@ function updateActivitySuggestions() {
 }
 
 function setImportedSchedule(schedule) {
+  if (schedule.projectId !== importedSchedule?.projectId) collapsedWbs.clear();
   importedSchedule = schedule;
+  for (const select of uncertaintySelects) {
+    select.value = schedule.uncertainty?.[select.dataset.uncertainty] ?? '';
+    select.disabled = false;
+  }
   updateActivitySuggestions();
   if (view === 'schedule') renderScheduleActivities();
 }
@@ -1032,10 +1195,13 @@ async function importSchedule(filename, projectKey) {
     if (!schedule?.activities.length) throw new Error('No tasks or LOEs were found for the selected P6 project.');
     if (importedSchedule?.projectId === schedule.projectId &&
         (importedSchedule.projectKey == null || importedSchedule.projectKey === schedule.projectKey)) {
-      const removedIds = new Set(importedSchedule.activities.filter(activity => activity.removed)
-        .map(activity => activity.id));
+      const previousActivities = new Map(importedSchedule.activities.map(activity => [activity.id, activity]));
+      schedule.uncertainty = importedSchedule.uncertainty;
       for (const activity of schedule.activities) {
-        if (removedIds.has(activity.id)) activity.removed = true;
+        const previous = previousActivities.get(activity.id);
+        if (previous?.removed) activity.removed = true;
+        const shape = previous?.shape ?? schedule.uncertainty?.shape;
+        if (shape === '' || scheduleShapes.includes(shape)) activity.shape = shape;
       }
     }
     setImportedSchedule(schedule);
@@ -1058,7 +1224,7 @@ document.querySelector('#export-acumen').addEventListener('click', () => {
     row.slice(1, columns.length).some((value, index) => index + 1 !== 13 && String(value ?? '').trim()));
   const projectKey = 'risk-register.acumen-project';
   let project = '';
-  if (risks.some(row => /[^,;\s]/.test(row[activityIdIndex] ?? ''))) {
+  if (risks.some(row => parseActivityIds(activeActivityLinks(row[activityIdIndex])).length)) {
     try {
       project = window.localStorage.getItem(projectKey) ?? '';
     } catch {
@@ -1073,9 +1239,9 @@ document.querySelector('#export-acumen').addEventListener('click', () => {
       id: row[0],
       eventId: row[eventIdIndex] ?? row[0],
       name: row[nameIndex],
-      activityIds: row[activityIdIndex],
+      activityIds: activeActivityLinks(row[activityIdIndex]),
       owner: row[columns.indexOf('Owner')],
-      eventType: matchChoice(textChoices['Threat / Opportunity'], row[columns.indexOf('Threat / Opportunity')]),
+      eventType: matchChoice(textChoices['Threat / Opportunity'], row[threatOpportunityIndex]),
       impactType: matchChoice(impactTypes, row[impactTypeIndex]),
       amount: formatImpactValue(row[impactAmountIndex], true)?.replace(/[$,]/g, '') || '',
       duration: formatImpactValue(row[impactDurationIndex], false)?.split(' ')[0] || '',
@@ -1089,7 +1255,7 @@ document.querySelector('#export-acumen').addEventListener('click', () => {
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
-    const projectName = document.querySelector('#project-name').value.trim() || project;
+    const projectName = project || importedSchedule?.projectId || '';
     const filename = projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 100);
     link.download = (filename ? filename + ' - ' : '') + 'Acumen Risk Register.xlsx';
     document.body.append(link);

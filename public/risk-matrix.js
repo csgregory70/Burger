@@ -78,7 +78,7 @@ const riskMatrix = {
   ],
   "scoreThresholds": { "green": 8, "yellow": 16 },
   "severity": {
-    "cost": [5_000_000, 10_000_000, 15_000_000, 20_000_000, 25_000_000],
-    "schedule": [20, 40, 60, 80, 100]
+    "cost": [20, 40, 60, 100],
+    "schedule": [20, 40, 60, 100]
   }
 };
