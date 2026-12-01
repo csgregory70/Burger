@@ -47,6 +47,14 @@ nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--
 .table-scroll { overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: .55rem; }
 #register-view { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem; }
 #grid, #schedule-grid { max-height: 67vh; }
+#activity-uncertainty-grid { max-height: 67vh; }
+.activity-uncertainty-filter { display: inline-flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.activity-uncertainty-filter input { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; }
+#activity-uncertainty-grid table { width: max-content; min-width: 100%; }
+#activity-uncertainty-grid thead { position: sticky; top: 0; }
+#activity-uncertainty-grid :is(th, td) { white-space: nowrap; border-right: 1px solid var(--line); }
+#activity-uncertainty-grid td:nth-child(n+5) { text-align: right; font-variant-numeric: tabular-nums; }
+.masthead button:disabled { color: var(--muted); cursor: default; opacity: .65; }
 #schedule-grid table { width: max-content; min-width: 100%; }
 #schedule-grid :is(th, td) { white-space: nowrap; overflow-wrap: normal; }
 #schedule-grid thead th:nth-child(2) { min-width: 9rem; }
@@ -126,14 +134,6 @@ thead th { color: white; background: #435a70; }
 button[aria-expanded="true"] > .disclosure-arrow,
 .matrix-card[open] > summary > .disclosure-arrow { transform: rotate(90deg); }
 #matrix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-@media screen {
-  .acumen-sheet { max-height: 67vh; }
-  .acumen-sheet table { width: max-content; min-width: 100%; }
-  .acumen-sheet thead { position: sticky; top: 0; }
-  .acumen-sheet :is(th, td) { padding: .2rem .45rem; border-right: 1px solid var(--line); }
-  .acumen-sheet thead th { background: #add8e6; color: var(--ink); border-color: #83aabc; white-space: nowrap; }
-  .acumen-sheet td { max-width: 24rem; }
-}
 .matrix-card { border: 1px solid var(--line); border-radius: .55rem; background: #fff; }
 .matrix-card summary { display: flex; align-items: center; gap: .4rem; padding: .7rem; border-radius: inherit; cursor: pointer; text-align: left; font-weight: 750; }
 .matrix-card summary::-webkit-details-marker { display: none; }
@@ -173,6 +173,7 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
 
 @page { size: landscape; }
 @media print {
+  .activity-uncertainty-filter { display: none; }
   .schedule-panels { display: none; }
   body { background: white; }
   .masthead { padding: 12px 0; }
@@ -182,7 +183,7 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   .workspace { padding: 12px 0; }
   .table-scroll { overflow: visible; }
   #register-view { display: block; }
-  #grid, #schedule-grid { max-height: none; }
+  #grid, #schedule-grid, #activity-uncertainty-grid { max-height: none; }
   .register, .matrix-card table { width: 100%; min-width: 0; }
   .matrix-card summary { display: block; }
   .matrix-card thead th { min-width: 3.75rem; }

@@ -6,7 +6,6 @@
   <title>Project Risk Register</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./risk-matrix.js" defer></script>
-  <script src="./acumen-export.js" defer></script>
   <script src="./xer-import.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
@@ -17,7 +16,7 @@
       <strong class="draft-label">DRAFT</strong>
     </div>
     <h1>Risk Register</h1>
-    <button id="export-acumen" type="button">Export to Acumen</button>
+    <button id="export-acumen" type="button" disabled>Export to Acumen</button>
     <button id="print" type="button">Print / Save PDF</button>
   </header>
   <main class="workspace">
@@ -30,8 +29,7 @@
         <button type="button" data-view="register" aria-pressed="true">Register</button>
       </div>
       <button type="button" data-view="matrix" aria-pressed="false">Matrix</button>
-      <button id="events-tab" type="button" data-view="events" aria-controls="events-view" aria-pressed="false">Temp</button>
-      <button id="links-tab" type="button" data-view="links" aria-controls="links-view" aria-pressed="false">Links</button>
+      <button type="button" data-view="uncertainty" aria-controls="activity-uncertainty-view" aria-pressed="false">Activity Uncertainty</button>
     </nav>
     <section aria-labelledby="view-title">
       <h2 id="view-title" hidden>Register</h2>
@@ -48,11 +46,16 @@
         </div>
       </div>
       <div id="matrix" hidden></div>
-      <div id="events-view" class="table-scroll acumen-sheet" tabindex="0" role="region" aria-label="Temp worksheet" hidden>
-        <table></table>
-      </div>
-      <div id="links-view" class="table-scroll acumen-sheet" tabindex="0" role="region" aria-label="Links worksheet" hidden>
-        <table></table>
+      <div id="activity-uncertainty-view" hidden>
+        <p id="activity-uncertainty-empty">Import a P6 XER schedule in Mapping to see activity uncertainty.</p>
+        <label class="activity-uncertainty-filter" for="activity-id-filter" hidden>
+          Activity ID
+          <input id="activity-id-filter" type="search" aria-controls="activity-uncertainty-grid">
+        </label>
+        <p id="activity-uncertainty-no-match" role="status" hidden>No activities match this ID.</p>
+        <div class="table-scroll" id="activity-uncertainty-grid" tabindex="0" role="region" aria-label="Activity Uncertainty results" hidden>
+          <table></table>
+        </div>
       </div>
       <div id="schedule-view" hidden>
         <div class="schedule-panels">

@@ -80,5 +80,12 @@ const riskMatrix = {
   "severity": {
     "cost": [20, 40, 60, 100],
     "schedule": [20, 40, 60, 100]
-  }
+  },
+  "uncertainty": [
+    ["Very Conservative", 50, 100, 100],
+    ["Conservative", 75, 100, 105],
+    ["Realistic", 90, 100, 110],
+    ["Aggressive", 95, 100, 125],
+    ["Very Aggressive", 100, 100, 150]
+  ]
 };

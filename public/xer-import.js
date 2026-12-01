@@ -1,11 +1,12 @@
 const xerImport = (() => {
   const columns = new Map([
     ['PROJECT', ['proj_id', 'proj_short_name']],
-    ['TASK', ['proj_id', 'task_code', 'task_name', 'task_type', 'task_id', 'target_drtn_hr_cnt', 'clndr_id', 'wbs_id']],
+    ['TASK', ['proj_id', 'task_code', 'task_name', 'task_type', 'task_id', 'target_drtn_hr_cnt', 'clndr_id', 'wbs_id', 'status_code',
+      'remain_drtn_hr_cnt']],
     ['PROJWBS', ['proj_id', 'wbs_id', 'parent_wbs_id', 'wbs_short_name', 'wbs_name', 'seq_num']],
     ['CALENDAR', ['clndr_id', 'base_clndr_id', 'day_hr_cnt']],
-    ['TASKRSRC', ['proj_id', 'task_id', 'target_cost']],
-    ['PROJCOST', ['proj_id', 'task_id', 'target_cost']],
+    ['TASKRSRC', ['proj_id', 'task_id', 'target_cost', 'remain_cost']],
+    ['PROJCOST', ['proj_id', 'task_id', 'target_cost', 'remain_cost']],
   ]);
   const importedTypes = new Set(['TT_Task', 'TT_LOE']);
   const number = value => value && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -28,7 +29,10 @@ const xerImport = (() => {
     const activitiesByProject = new Map();
     const wbsByProject = new Map();
     const budgetByTask = new Map();
+    const remainingCostByTask = new Map();
+    const tasksMissingRemainingCost = new Set();
     const calendars = new Map();
+    let hasRemainingCost = false;
     let table;
     let positions;
     let complete = false;
@@ -48,6 +52,9 @@ const xerImport = (() => {
       if (marker === '%F\t') {
         const headers = line.slice(3).split('\t');
         positions = wanted.map(column => headers.indexOf(column));
+        if (table === 'TASKRSRC' || table === 'PROJCOST') {
+          hasRemainingCost ||= headers.includes('remain_cost');
+        }
         if ((table === 'PROJECT' || table === 'TASK') && positions.slice(0, 4).includes(-1)) {
           throw new Error('The XER is missing required ' + table + ' fields.');
         }
@@ -69,22 +76,26 @@ const xerImport = (() => {
           continue;
         }
         if (table === 'TASKRSRC' || table === 'PROJCOST') {
-          const [projectId, taskId, value] = values;
-          const cost = number(value);
-          if (projectId && taskId && cost !== null) {
+          const [projectId, taskId, budget, remaining] = values;
+          if (projectId && taskId) {
             const key = projectId + '\t' + taskId;
-            budgetByTask.set(key, (budgetByTask.get(key) ?? 0) + cost);
+            const cost = number(budget);
+            const remainingCost = number(remaining);
+            if (cost !== null) budgetByTask.set(key, (budgetByTask.get(key) ?? 0) + cost);
+            if (remainingCost !== null) remainingCostByTask.set(key, (remainingCostByTask.get(key) ?? 0) + remainingCost);
+            else if (cost) tasksMissingRemainingCost.add(key);
           }
           continue;
         }
-        const [projectId, code, name, type, taskId, duration, calendarId, wbsId] = values;
+        const [projectId, code, name, type, taskId, duration, calendarId, wbsId, status, remainingDuration] = values;
         if (!projectId || !code) continue;
         if (table === 'PROJECT') {
           projectNames.set(projectId, code);
         } else {
           const activities = activitiesByProject.get(projectId) ?? new Map();
           if (importedTypes.has(type)) activities.set(code, {
-            id: code, name, taskId, calendarId, wbsId, originalDurationHours: number(duration),
+            id: code, name, taskId, calendarId, wbsId, type, status, originalDurationHours: number(duration),
+            remainingDurationHours: number(remainingDuration),
           });
           activitiesByProject.set(projectId, activities);
         }
@@ -97,13 +108,18 @@ const xerImport = (() => {
       projectKey: projectId,
       projectId: projectNames.get(projectId) ?? projectId,
       wbs: wbsByProject.get(projectId) ?? [],
-      activities: [...activities.values()].map(({ taskId, calendarId, ...activity }) => {
+      activities: [...activities.values()].map(({ taskId, calendarId, remainingDurationHours, ...activity }) => {
         const hoursPerDay = calendarHoursPerDay(calendarId, calendars);
-        const hours = activity.originalDurationHours;
+        const days = hours => hours === 0 ? 0 : hours > 0 && hoursPerDay ? hours / hoursPerDay : null;
+        const key = projectId + '\t' + taskId;
         return {
           ...activity,
-          originalDurationDays: hours === 0 ? 0 : hours > 0 && hoursPerDay ? hours / hoursPerDay : null,
-          totalCost: budgetByTask.get(projectId + '\t' + taskId) ?? null,
+          originalDurationDays: days(activity.originalDurationHours),
+          remainingDurationDays: days(remainingDurationHours),
+          totalCost: budgetByTask.get(key) ?? null,
+          remainingCost: hasRemainingCost && !tasksMissingRemainingCost.has(key)
+            ? remainingCostByTask.get(key) ?? 0
+            : null,
         };
       }),
     }));
