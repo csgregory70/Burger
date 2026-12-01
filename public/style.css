@@ -130,6 +130,8 @@ button[aria-expanded="true"] > .disclosure-arrow,
   .acumen-sheet { max-height: 67vh; }
   .acumen-sheet table { width: max-content; min-width: 100%; }
   .acumen-sheet thead { position: sticky; top: 0; }
+  .acumen-sheet :is(th, td) { padding: .2rem .45rem; border-right: 1px solid var(--line); }
+  .acumen-sheet thead th { background: #add8e6; color: var(--ink); border-color: #83aabc; white-space: nowrap; }
   .acumen-sheet td { max-width: 24rem; }
 }
 .matrix-card { border: 1px solid var(--line); border-radius: .55rem; background: #fff; }

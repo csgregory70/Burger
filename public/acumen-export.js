@@ -40,7 +40,12 @@ const acumenExport = (() => {
 
   const text = value => String(value ?? '').trim();
 
-  function exportTables(risks, project, preview = false) {
+  function impactAtPercent(baseline, percent) {
+    if (!Number.isFinite(baseline) || baseline < 0 || !Number.isFinite(percent)) return NaN;
+    return Number((baseline * percent / 100).toFixed(10));
+  }
+
+  function exportTables(risks, project, { preview = false, shape = 'BetaPert', activitiesById, severityBands } = {}) {
     if (!preview && !risks.length) throw new Error('Add a risk before exporting to Acumen.');
     const byEvent = new Map();
     for (const risk of risks) {
@@ -52,19 +57,46 @@ const acumenExport = (() => {
     const eventRows = [];
     const linkRows = [];
     const estimatesToReview = [];
-    for (const [eventId, parts] of byEvent) {
+    const percentFlag = preview ? 'Yes' : 'No';
+    function impactPoints(value, baseline, band, limits, suffix = '') {
+      if (!preview) return [value, value, value];
+      const format = amount => {
+        if (!Number.isFinite(amount)) return null;
+        return suffix ? amount + suffix : amount;
+      };
+      const estimate = Number.parseFloat(value);
+      if (shape === 'Normal') return [null, format(Math.round(estimate)), null];
+      const lower = band ? impactAtPercent(baseline, band === 1 ? 0 : limits?.[band - 2]) : NaN;
+      const upper = band ? impactAtPercent(baseline, limits?.[band - 1]) : NaN;
+      const min = band ? Math.ceil(lower) : Math.round(estimate);
+      const max = band ? Math.floor(upper) : Math.round(estimate);
+      if (min > max) return [null, null, null];
+      if (shape === 'Uniform') return [format(min), null, format(max)];
+
+      let likely = Math.round(estimate);
+      if (shape === 'BetaPert' && Number.isFinite(lower) && Number.isFinite(upper) && lower < upper) {
+        if (estimate === lower || estimate === upper) likely = Math.round(lower + (upper - lower) / 2);
+        likely = min + 1 <= max - 1 ? Math.min(max - 1, Math.max(min + 1, likely)) : NaN;
+      } else {
+        if (Number.isFinite(min)) likely = Math.max(min, likely);
+        if (Number.isFinite(max)) likely = Math.min(max, likely);
+      }
+      return [format(min), format(likely), format(max)];
+    }
+    eventLoop: for (const [eventId, parts] of byEvent) {
       const id = 'R' + eventId;
-      const first = parts[0];
       const name = parts.map(part => text(part.name)).find(Boolean);
       const types = new Set(parts.map(part => part.eventType).filter(Boolean));
       const likelihoods = new Set(parts.map(part => levels.get(part.likelihood)).filter(Boolean));
       const [eventType] = types;
       const [likelihood] = likelihoods;
       if (!name || !eventType || !likelihood) {
-        throw new Error(id + ' needs a name, Threat or Opportunity, and a likelihood rating.');
+        if (!preview) throw new Error(id + ' needs a name, Threat or Opportunity, and a likelihood rating.');
+        continue;
       }
       if (types.size > 1 || likelihoods.size > 1) {
-        throw new Error(id + ' has linked cost and schedule rows with different event types or likelihood ratings.');
+        if (!preview) throw new Error(id + ' has linked cost and schedule rows with different event types or likelihood ratings.');
+        continue;
       }
 
       const activities = new Map();
@@ -77,7 +109,8 @@ const acumenExport = (() => {
         const cost = part.impactType !== 'Schedule' && text(part.amount) ? Number(part.amount) : null;
         const days = part.impactType !== 'Cost' && text(part.duration) ? Number(part.duration) : null;
         if ((cost !== null && !Number.isFinite(cost)) || (days !== null && !Number.isSafeInteger(days))) {
-          throw new Error('Check the impact estimate for R' + part.id + '.');
+          if (!preview) throw new Error('Check the impact estimate for R' + part.id + '.');
+          continue eventLoop;
         }
         const severity = levels.get(part.severity);
         if (part.impactType === 'Cost' || cost) {
@@ -91,6 +124,12 @@ const acumenExport = (() => {
         if (ids.length !== 1 && (cost || days)) needsReview = true;
         for (const activity of ids) {
           const mapping = activities.get(activity) ?? {};
+          if (preview && (part.impactType === 'Schedule' || days !== null)) {
+            mapping.durationBand = severity?.level;
+          }
+          if (preview && (part.impactType === 'Cost' || cost !== null)) {
+            mapping.costBand = severity?.level;
+          }
           if (ids.length === 1) {
             if (cost !== null) mapping.cost = Math.abs(cost);
             if (days !== null) mapping.days = Math.abs(days) + 'd';
@@ -105,16 +144,19 @@ const acumenExport = (() => {
       const mitigation = [...new Set(parts.map(part => text(part.mitigation)).filter(Boolean))].join('\n');
       const owner = parts.map(part => text(part.owner)).find(value => /^[^\s@]+@[^\s@]+$/.test(value));
       eventRows.push([
-        'Yes', 'No', id, eventType, name, 'BetaPert',
-        likelihood.probability, schedule, 'No', cost, 'No', score,
+        'Yes', 'No', id, eventType, name, shape,
+        likelihood.probability, schedule, percentFlag, cost, percentFlag, score,
         'No', mitigation, '0d', 0, likelihood.name, schedule, cost, score,
         ...Array(13).fill(null), 0, owner,
       ]);
       for (const [activity, mapping] of activities) {
         const duration = mapping.days ?? (scheduleLevel ? null : '0d');
         const amount = mapping.cost ?? (costLevel ? null : 0);
+        const baseline = activitiesById?.get(activity);
         const current = [
-          likelihood.min, likelihood.max, duration, duration, duration, amount, amount, amount,
+          likelihood.min, likelihood.max,
+          ...impactPoints(duration, baseline?.originalDurationDays, mapping.durationBand, severityBands?.schedule, 'd'),
+          ...impactPoints(amount, baseline?.totalCost, mapping.costBand, severityBands?.cost),
         ];
         linkRows.push([project, activity, id, 'No', ...current, '0d', 0, ...current]);
       }
@@ -312,8 +354,8 @@ const acumenExport = (() => {
       const { tables, estimatesToReview } = exportTables(risks, project);
       return { bytes: workbook(tables), estimatesToReview };
     },
-    preview(risks, project) {
-      return exportTables(risks, project, true).tables;
+    preview(risks, project, options) {
+      return exportTables(risks, project, { ...options, preview: true }).tables;
     },
   };
 })();

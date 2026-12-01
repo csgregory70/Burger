@@ -48,6 +48,8 @@ const removedIndex = columns.length;
 const eventIdIndex = removedIndex + 1;
 const pendingImpactTypes = new WeakMap();
 const impactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const acumenProbability = new Intl.NumberFormat('en-US', { style: 'percent' });
+const acumenCost = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const scheduleShapes = ['Triangle', 'Normal', 'Uniform', 'BetaPert', 'TriGen'];
 const uncertaintyChoices = ['Very Conservative', 'Conservative', 'Realistic', 'Aggressive', 'Very Aggressive'];
 const collapsedWbs = new Set();
@@ -59,7 +61,7 @@ const manageabilityColors = Object.fromEntries(ratingCodes.map((code, index) => 
 const riskStorageKey = 'risk-register.rows';
 const scheduleStorageKey = 'risk-register.xer-schedule';
 const acumenProjectKey = 'risk-register.acumen-project';
-const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping', events: 'Events', links: 'Links' };
+const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping', events: 'Temp', links: 'Links' };
 const registerView = document.querySelector('#register-view');
 const toggleAll = document.querySelector('#toggle-all');
 const grid = document.querySelector('#grid');
@@ -700,6 +702,10 @@ function renderRegister(focusGroup, focusedRiskId) {
   }
 }
 
+function acumenScoreColor(score, { green, yellow }) {
+  return score <= green ? 'green' : score <= yellow ? 'yellow' : 'red';
+}
+
 function renderMatrix({ matrix: ratings, scoreThresholds, severity }) {
   const cards = document.createDocumentFragment();
   function table(title, headers, rows, colors) {
@@ -739,10 +745,9 @@ function renderMatrix({ matrix: ratings, scoreThresholds, severity }) {
     ['Cost (% of budgeted cost)', ...impactBands(severity.cost, '%')],
     ['Schedule (% increase over planned duration)', ...impactBands(severity.schedule, '%')],
   ], [ratingCodes.map(code => codeColors[code])]).className = 'impact-matrix';
-  const scoreColor = score => score <= scoreThresholds.green ? 'green' : score <= scoreThresholds.yellow ? 'yellow' : 'red';
   const exposureTable = table('Likelihood', ['Likelihood', 'Probability', 'Criteria', 'Code', ...labels],
     ratings.map(row => [row[1], row[2], row[0], row[3], ...row.slice(4, 9)]),
-    ratings.map(row => [null, null, codeColors[row[3]], ...row.slice(4, 9).map(scoreColor)]));
+    ratings.map(row => [null, null, codeColors[row[3]], ...row.slice(4, 9).map(score => acumenScoreColor(score, scoreThresholds))]));
   exposureTable.className = 'exposure-matrix';
   table('Manageability', ['Rating', ...ratings.map(row => row[10])], [
     ['Code', ...ratings.map(row => row[11])],
@@ -1254,19 +1259,34 @@ function renderAcumenTable(table, { name, groups, rows }) {
   const headers = append(contents, 'thead');
   const groupRow = append(headers, 'tr');
   const columnRow = append(headers, 'tr');
+  const columnLimit = name === 'Events' ? 13 : 12;
   for (const [label, ...fields] of groups) {
+    const visibleFields = fields.slice(0, columnLimit - columnRow.cells.length);
+    if (!visibleFields.length) break;
     const colgroup = document.createElement('colgroup');
-    colgroup.span = fields.length;
+    colgroup.span = visibleFields.length;
     contents.insertBefore(colgroup, headers);
     const group = append(groupRow, 'th', label);
-    group.colSpan = fields.length;
+    group.colSpan = visibleFields.length;
     group.scope = 'colgroup';
-    for (const field of fields) append(columnRow, 'th', field).scope = 'col';
+    for (const field of visibleFields) append(columnRow, 'th', field).scope = 'col';
   }
   const body = append(contents, 'tbody');
+  const thresholds = typeof riskMatrix === 'undefined' ? null : riskMatrix.scoreThresholds;
   for (const values of rows) {
     const row = append(body, 'tr');
-    for (const value of values) append(row, 'td', value);
+    for (const [index, value] of values.slice(0, columnLimit).entries()) {
+      const field = columnRow.cells[index].textContent;
+      let formatted = value;
+      if (name === 'Links' && typeof value === 'number') {
+        if (field.endsWith('Probability')) formatted = acumenProbability.format(value);
+        if (field.endsWith('Cost')) formatted = acumenCost.format(value);
+      }
+      const cell = append(row, 'td', formatted);
+      if (thresholds && typeof value === 'number' && field === 'Score') {
+        cell.dataset.matrixColor = acumenScoreColor(value, thresholds);
+      }
+    }
   }
   if (!rows.length) {
     const message = name === 'Events' ? 'No events to export.' : 'No activity links to export.';
@@ -1278,8 +1298,12 @@ function renderAcumenTable(table, { name, groups, rows }) {
 function renderAcumen(project = savedAcumenProject()) {
   const sheet = acumenSheets[view];
   try {
-    const tables = acumenExport.preview(acumenRiskData(), project);
-    const table = tables.find(({ name }) => name === titles[view]);
+    const shape = matchChoice(scheduleShapes, importedSchedule?.uncertainty?.shape) || undefined;
+    const activitiesById = new Map(importedSchedule?.activities.map(activity => [activity.id, activity]));
+    const severityBands = typeof riskMatrix === 'undefined' ? undefined : riskMatrix.severity;
+    const tables = acumenExport.preview(acumenRiskData(), project, { shape, activitiesById, severityBands });
+    const sheetName = view === 'events' ? 'Events' : 'Links';
+    const table = tables.find(({ name }) => name === sheetName);
     renderAcumenTable(sheet.querySelector('table'), table);
     sheet.hidden = false;
     if (view === 'links' && !project && table.rows.length) {
