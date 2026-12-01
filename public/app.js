@@ -58,7 +58,8 @@ const codeColors = { VL: 'green', L: 'light-green', M: 'yellow', H: 'amber', VH:
 const manageabilityColors = Object.fromEntries(ratingCodes.map((code, index) => [code, codeColors[ratingCodes.at(-index - 1)]]));
 const riskStorageKey = 'risk-register.rows';
 const scheduleStorageKey = 'risk-register.xer-schedule';
-const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping' };
+const acumenProjectKey = 'risk-register.acumen-project';
+const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping', events: 'Events', links: 'Links' };
 const registerView = document.querySelector('#register-view');
 const toggleAll = document.querySelector('#toggle-all');
 const grid = document.querySelector('#grid');
@@ -67,6 +68,10 @@ const rowMenu = document.querySelector('#risk-row-menu');
 const editRiskButton = document.querySelector('#edit-risk');
 const removeRiskButton = document.querySelector('#remove-risk');
 const matrix = document.querySelector('#matrix');
+const acumenSheets = {
+  events: document.querySelector('#events-view'),
+  links: document.querySelector('#links-view'),
+};
 const scheduleView = document.querySelector('#schedule-view');
 const scheduleGrid = document.querySelector('#schedule-grid');
 const scheduleEmpty = document.querySelector('#schedule-empty');
@@ -81,7 +86,8 @@ const rowActionObserver = new ResizeObserver(positionRowActions);
 let menuRisk;
 let editingRisk;
 let registerSort;
-let view = location.hash === '#schedule' ? 'schedule' : 'register';
+const filePreview = location.protocol === 'file:';
+let view = location.hash === '#schedule' || (filePreview && !location.hash) ? 'schedule' : 'register';
 let importedSchedule;
 let selectedScheduleActivity;
 
@@ -886,12 +892,13 @@ function render() {
   registerView.hidden = !showRegister;
   matrix.hidden = !showMatrix;
   scheduleView.hidden = !showSchedule;
-  if (!filePreview) importXerButton.setAttribute('aria-expanded', String(showSchedule));
   notice.textContent = showMatrix && typeof riskMatrix === 'undefined' ? 'The risk matrix could not load.' : '';
   if (showRegister) renderRegister();
   else rowMenu.hidePopover();
   if (showSchedule) renderScheduleActivities();
   else scheduleActivityMenu.hidePopover();
+  for (const [name, sheet] of Object.entries(acumenSheets)) sheet.hidden = name !== view;
+  if (acumenSheets[view]) renderAcumen();
 }
 
 grid.addEventListener('scroll', () => {
@@ -1007,14 +1014,12 @@ for (const tab of tabs) {
     render();
   });
 }
-const importXerButton = document.querySelector('#import-xer');
 const scheduleInputs = document.querySelector('#schedule-inputs');
 const uncertaintySelects = [...document.querySelectorAll('#schedule-uncertainty select')];
 const reloadSchedules = document.querySelector('#reload-schedules');
 const xerSource = document.querySelector('#xer-source');
 const xerSelectorStatus = document.querySelector('#xer-selector-status');
 const scheduleActivities = document.querySelector('#schedule-activities');
-const filePreview = location.protocol === 'file:';
 let schedulesLoaded = false;
 
 for (const select of uncertaintySelects) {
@@ -1033,9 +1038,15 @@ for (const select of uncertaintySelects) {
 }
 
 if (filePreview) {
-  scheduleInputs.hidden = true;
-  importXerButton.removeAttribute('aria-controls');
-  importXerButton.removeAttribute('aria-expanded');
+  reloadSchedules.hidden = true;
+  xerSource.labels[0].hidden = true;
+  const libraryLink = document.querySelector('#open-schedule-library');
+  libraryLink.hidden = false;
+  if (!location.hash) {
+    const libraryCheck = new Image();
+    libraryCheck.onload = () => window.location.replace(libraryLink.href);
+    libraryCheck.src = new URL('psc-logo.jpg', libraryLink.href).href;
+  }
 }
 
 function updateActivitySuggestions() {
@@ -1156,17 +1167,7 @@ scheduleInputs.addEventListener('toggle', () => {
   if (scheduleInputs.open && !filePreview && !schedulesLoaded && !reloadSchedules.disabled) loadSchedules();
 });
 
-importXerButton.addEventListener('click', () => {
-  if (filePreview) {
-    window.open('http://127.0.0.1:3000/#schedule', '_blank', 'noopener');
-    return;
-  }
-  view = 'schedule';
-  render();
-  scheduleInputs.open = true;
-  scheduleInputs.querySelector('summary').focus();
-});
-if (!filePreview) scheduleInputs.open = true;
+scheduleInputs.open = true;
 reloadSchedules.addEventListener('click', loadSchedules);
 xerSource.addEventListener('change', () => {
   const option = xerSource.selectedOptions[0];
@@ -1221,37 +1222,86 @@ async function importSchedule(filename, projectKey) {
   }
 }
 
-document.querySelector('#print').addEventListener('click', () => window.print());
-document.querySelector('#export-acumen').addEventListener('click', () => {
+function acumenRiskData() {
   const risks = riskRows.filter(row => !row[removedIndex] && row[groupIndex] !== 'Delete' &&
     row.slice(1, columns.length).some((value, index) => index + 1 !== 13 && String(value ?? '').trim()));
-  const projectKey = 'risk-register.acumen-project';
-  let project = '';
-  if (risks.some(row => parseActivityIds(activeActivityLinks(row[activityIdIndex])).length)) {
-    try {
-      project = window.localStorage.getItem(projectKey) ?? '';
-    } catch {
-      // Export works without browser storage.
-    }
-    const entry = window.prompt('Enter the Acumen Project ID for the activity links.', project);
-    if (entry === null) return;
-    project = entry.trim();
-  }
+  return risks.map(row => ({
+    id: row[0],
+    eventId: row[eventIdIndex] ?? row[0],
+    name: row[nameIndex],
+    activityIds: activeActivityLinks(row[activityIdIndex]),
+    owner: row[columns.indexOf('Owner')],
+    eventType: matchChoice(textChoices['Threat / Opportunity'], row[threatOpportunityIndex]),
+    impactType: matchChoice(impactTypes, row[impactTypeIndex]),
+    amount: formatImpactValue(row[impactAmountIndex], true)?.replace(/[$,]/g, '') || '',
+    duration: formatImpactValue(row[impactDurationIndex], false)?.split(' ')[0] || '',
+    likelihood: row[columns.indexOf('Likelihood')],
+    severity: row[impactRatingIndex],
+    mitigation: row[mitigationPlanIndex],
+  }));
+}
+
+function savedAcumenProject() {
   try {
-    const { bytes, estimatesToReview } = acumenExport.build(risks.map(row => ({
-      id: row[0],
-      eventId: row[eventIdIndex] ?? row[0],
-      name: row[nameIndex],
-      activityIds: activeActivityLinks(row[activityIdIndex]),
-      owner: row[columns.indexOf('Owner')],
-      eventType: matchChoice(textChoices['Threat / Opportunity'], row[threatOpportunityIndex]),
-      impactType: matchChoice(impactTypes, row[impactTypeIndex]),
-      amount: formatImpactValue(row[impactAmountIndex], true)?.replace(/[$,]/g, '') || '',
-      duration: formatImpactValue(row[impactDurationIndex], false)?.split(' ')[0] || '',
-      likelihood: row[columns.indexOf('Likelihood')],
-      severity: row[impactRatingIndex],
-      mitigation: row[mitigationPlanIndex],
-    })), project);
+    return window.localStorage.getItem(acumenProjectKey) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function renderAcumenTable(table, { name, groups, rows }) {
+  const contents = document.createDocumentFragment();
+  const headers = append(contents, 'thead');
+  const groupRow = append(headers, 'tr');
+  const columnRow = append(headers, 'tr');
+  for (const [label, ...fields] of groups) {
+    const colgroup = document.createElement('colgroup');
+    colgroup.span = fields.length;
+    contents.insertBefore(colgroup, headers);
+    const group = append(groupRow, 'th', label);
+    group.colSpan = fields.length;
+    group.scope = 'colgroup';
+    for (const field of fields) append(columnRow, 'th', field).scope = 'col';
+  }
+  const body = append(contents, 'tbody');
+  for (const values of rows) {
+    const row = append(body, 'tr');
+    for (const value of values) append(row, 'td', value);
+  }
+  if (!rows.length) {
+    const message = name === 'Events' ? 'No events to export.' : 'No activity links to export.';
+    append(append(body, 'tr'), 'td', message).colSpan = columnRow.cells.length;
+  }
+  table.replaceChildren(contents);
+}
+
+function renderAcumen(project = savedAcumenProject()) {
+  const sheet = acumenSheets[view];
+  try {
+    const tables = acumenExport.preview(acumenRiskData(), project);
+    const table = tables.find(({ name }) => name === titles[view]);
+    renderAcumenTable(sheet.querySelector('table'), table);
+    sheet.hidden = false;
+    if (view === 'links' && !project && table.rows.length) {
+      notice.textContent = 'The Links project column will be filled in when you enter the Acumen Project ID at export.';
+    }
+  } catch (error) {
+    sheet.hidden = true;
+    notice.textContent = error.message;
+  }
+}
+
+document.querySelector('#print').addEventListener('click', () => window.print());
+document.querySelector('#export-acumen').addEventListener('click', () => {
+  try {
+    const risks = acumenRiskData();
+    let project = '';
+    if (risks.some(risk => parseActivityIds(risk.activityIds).length)) {
+      const entry = window.prompt('Enter the Acumen Project ID for the activity links.', savedAcumenProject());
+      if (entry === null) return;
+      project = entry.trim();
+    }
+    const { bytes, estimatesToReview } = acumenExport.build(risks, project);
     const file = new Blob([bytes], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
@@ -1267,11 +1317,12 @@ document.querySelector('#export-acumen').addEventListener('click', () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     if (project) {
       try {
-        window.localStorage.setItem(projectKey, project);
+        window.localStorage.setItem(acumenProjectKey, project);
       } catch {
         // Export works without browser storage.
       }
     }
+    if (view === 'links') renderAcumen(project);
     notice.textContent = estimatesToReview.length
       ? 'Review activity-level impact estimates in Acumen for ' + estimatesToReview.join(', ') + '.'
       : 'Acumen risk register downloaded.';

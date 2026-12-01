@@ -25,7 +25,6 @@ body { margin: 0; }
 .header-brand img { display: block; width: 165px; max-width: 35vw; height: auto; }
 .draft-label { padding: 5px 9px; border: 1px solid #b59b60; border-radius: 4px; background: #faf7ef; color: #786332; font-size: 14px; letter-spacing: 2px; }
 .masthead h1 { flex: 1; min-width: 0; color: #627780; font-size: 1rem; font-weight: 400; text-align: center; }
-.acumen-actions { display: flex; gap: 16px; }
 .masthead button { flex-shrink: 0; padding: 10px; border: 1px solid #bacbd1; border-radius: 6px; background: #fff; color: #172c39; white-space: nowrap; }
 .schedule-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .75rem; margin-bottom: .75rem; }
 #schedule-inputs, #schedule-uncertainty { padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: white; }
@@ -127,6 +126,12 @@ thead th { color: white; background: #435a70; }
 button[aria-expanded="true"] > .disclosure-arrow,
 .matrix-card[open] > summary > .disclosure-arrow { transform: rotate(90deg); }
 #matrix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+@media screen {
+  .acumen-sheet { max-height: 67vh; }
+  .acumen-sheet table { width: max-content; min-width: 100%; }
+  .acumen-sheet thead { position: sticky; top: 0; }
+  .acumen-sheet td { max-width: 24rem; }
+}
 .matrix-card { border: 1px solid var(--line); border-radius: .55rem; background: #fff; }
 .matrix-card summary { display: flex; align-items: center; gap: .4rem; padding: .7rem; border-radius: inherit; cursor: pointer; text-align: left; font-weight: 750; }
 .matrix-card summary::-webkit-details-marker { display: none; }
@@ -170,7 +175,7 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   body { background: white; }
   .masthead { padding: 12px 0; }
   .masthead h1 { text-align: right; }
-  .masthead button, .acumen-actions, #schedule-inputs, nav, #toggle-all, .add-risk, #risk-row-actions, .row-action-menu, .schedule-activity-actions, .register input, .register select, .register textarea { display: none; }
+  .masthead button, #schedule-inputs, nav, #toggle-all, .add-risk, #risk-row-actions, .row-action-menu, .schedule-activity-actions, .register input, .register select, .register textarea { display: none; }
   .risk-print { display: block; }
   .workspace { padding: 12px 0; }
   .table-scroll { overflow: visible; }

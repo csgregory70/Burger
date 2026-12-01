@@ -20,5 +20,5 @@ powershell.exe -NoLogo -NoProfile -Command ^
   "  };" ^
   "  if (-not $ready) { throw ('Risk Register could not start at ' + $appUrl) };" ^
   "};" ^
-  "Start-Process -FilePath $appUrl"
+  "Start-Process -FilePath ($appUrl + '#schedule')"
 if errorlevel 1 pause

@@ -40,8 +40,8 @@ const acumenExport = (() => {
 
   const text = value => String(value ?? '').trim();
 
-  function rowsFor(risks, project) {
-    if (!risks.length) throw new Error('Add a risk before exporting to Acumen.');
+  function exportTables(risks, project, preview = false) {
+    if (!preview && !risks.length) throw new Error('Add a risk before exporting to Acumen.');
     const byEvent = new Map();
     for (const risk of risks) {
       const event = byEvent.get(risk.eventId) ?? [];
@@ -73,7 +73,7 @@ const acumenExport = (() => {
       let needsReview = false;
       for (const part of parts) {
         const ids = [...new Set(text(part.activityIds).split(/[,;\r\n]+/).map(text).filter(Boolean))];
-        if (ids.length && !project) throw new Error('Enter the Acumen Project ID to export activity links.');
+        if (!preview && ids.length && !project) throw new Error('Enter the Acumen Project ID to export activity links.');
         const cost = part.impactType !== 'Schedule' && text(part.amount) ? Number(part.amount) : null;
         const days = part.impactType !== 'Cost' && text(part.duration) ? Number(part.duration) : null;
         if ((cost !== null && !Number.isFinite(cost)) || (days !== null && !Number.isSafeInteger(days))) {
@@ -120,7 +120,13 @@ const acumenExport = (() => {
       }
       if (needsReview) estimatesToReview.push(id);
     }
-    return { eventRows, linkRows, estimatesToReview };
+    return {
+      tables: [
+        { name: 'Events', groups: events, rows: eventRows },
+        { name: 'Links', groups: links, rows: linkRows },
+      ],
+      estimatesToReview,
+    };
   }
 
   function impactLevel(value, field) {
@@ -204,14 +210,13 @@ const acumenExport = (() => {
       '</sheetData>' + mergedCells + '</worksheet>';
   }
 
-  function workbook(eventRows, linkRows) {
+  function workbook(exportedTables) {
     const validationRows = formats.toReversed().map(level => [
       level.probability, formatDays(level), formatPercent(level), formatCost(level), formatPercent(level),
     ]);
     validationRows.push(Array(5).fill('Negligible'));
     const tables = [
-      { name: 'Events', groups: events, rows: eventRows },
-      { name: 'Links', groups: links, rows: linkRows },
+      ...exportedTables,
       { name: 'Template', hidden: true, rows: [[templateXml()]] },
       { name: 'Validations', hidden: true, rows: validationRows },
       { name: 'Calendar Event Details', groups: calendar, rows: [], anchorsOnly: true },
@@ -304,8 +309,11 @@ const acumenExport = (() => {
 
   return {
     build(risks, project) {
-      const { eventRows, linkRows, estimatesToReview } = rowsFor(risks, project);
-      return { bytes: workbook(eventRows, linkRows), estimatesToReview };
+      const { tables, estimatesToReview } = exportTables(risks, project);
+      return { bytes: workbook(tables), estimatesToReview };
+    },
+    preview(risks, project) {
+      return exportTables(risks, project, true).tables;
     },
   };
 })();
