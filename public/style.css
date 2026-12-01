@@ -44,7 +44,6 @@ button:focus-visible, input:focus-visible, .table-scroll:focus-visible { outline
 nav button { background: transparent; border: 0; border-bottom: .2rem solid transparent; color: var(--muted); padding: .6rem .85rem; font-weight: 650; }
 nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--blue); }
 .workspace > section { margin-top: 1.1rem; }
-#view-title { margin-bottom: .75rem; }
 #notice { color: var(--muted); font-size: .9rem; }
 .table-scroll { overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: .55rem; }
 #register-view { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem; }
@@ -54,6 +53,7 @@ nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--
 #schedule-grid thead th:nth-child(2) { min-width: 9rem; }
 #schedule-grid thead th:nth-child(3) { min-width: 24rem; }
 #schedule-grid thead th:nth-child(4) { min-width: 10rem; }
+#schedule-grid thead th:nth-child(5) { min-width: 16rem; }
 #schedule-grid thead { position: sticky; top: 0; }
 #schedule-grid thead th { padding-block: .3rem; vertical-align: middle; white-space: nowrap; overflow-wrap: normal; }
 #schedule-grid .wbs-group th { padding: 0; background: #e8eef4; }

@@ -841,14 +841,14 @@ function groupScheduleRows(rows, activities, wbs) {
 function renderScheduleActivities() {
   scheduleActivityMenu.hidePopover();
   const activities = importedSchedule?.activities ?? [];
-  const riskIdsByActivity = new Map();
+  const risksByActivity = new Map();
   for (const risk of riskRows) {
     if (risk[removedIndex] || risk[groupIndex] === 'Delete') continue;
     const riskId = formatRiskId(risk[0]);
     for (const activityId of parseActivityIds(risk[activityIdIndex])) {
-      const riskIds = riskIdsByActivity.get(activityId) ?? new Set();
-      riskIds.add(riskId);
-      riskIdsByActivity.set(activityId, riskIds);
+      const risks = risksByActivity.get(activityId) ?? new Map();
+      risks.set(riskId, String(risk[nameIndex] ?? '').trim());
+      risksByActivity.set(activityId, risks);
     }
   }
   const rows = document.createDocumentFragment();
@@ -864,7 +864,11 @@ function renderScheduleActivities() {
     updateScheduleActivityRow(row, action, activity);
     append(row, 'th', activity.id).scope = 'row';
     append(row, 'td', activity.name);
-    append(row, 'td', [...(riskIdsByActivity.get(activity.id) ?? [])].join(', '));
+    const linkedRisks = risksByActivity.get(activity.id);
+    const riskIds = linkedRisks ? [...linkedRisks.keys()] : [];
+    const riskNames = linkedRisks ? [...linkedRisks.values()] : [];
+    append(row, 'td', riskIds.join(', '));
+    append(row, 'td', riskNames.some(Boolean) ? riskNames.map(name => name || '—').join('; ') : '');
   }
   scheduleGrid.querySelector('tbody').replaceChildren(groupScheduleRows(rows, activities, importedSchedule?.wbs));
   scheduleGrid.hidden = activities.length === 0;
@@ -877,7 +881,6 @@ function render() {
   const showMatrix = view === 'matrix';
   const showSchedule = view === 'schedule';
   title.textContent = titles[view];
-  title.hidden = !showMatrix;
   for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   toggleAll.hidden = !showRegister;
   registerView.hidden = !showRegister;
