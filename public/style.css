@@ -46,6 +46,7 @@ nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--
 #notice { color: var(--muted); font-size: .9rem; }
 .table-scroll { overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: .55rem; }
 #register-view { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem; }
+#register-print { display: none; }
 #grid, #schedule-grid { max-height: 67vh; }
 .sheet-filters input, .activity-shape { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; }
 #schedule-filters { grid-column: 1 / -1; }
@@ -169,6 +170,7 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
 }
 
 @page { size: landscape; }
+@page register-wide { size: 17in 11in; margin: .35in; }
 @media print {
   .schedule-panels, .sheet-filters { display: none; }
   body { background: white; }
@@ -178,7 +180,9 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   .risk-print { display: block; }
   .workspace { padding: 12px 0; }
   .table-scroll { overflow: visible; }
-  #register-view { display: block; }
+  body.print-register { page: register-wide; }
+  .print-register #register-view, .print-register #notice { display: none; }
+  .print-register #register-print { display: block; }
   #grid, #schedule-grid { max-height: none; }
   .register, .matrix-card table { width: 100%; min-width: 0; }
   .matrix-card summary { display: block; }
@@ -187,8 +191,8 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
   .exposure-matrix thead th:nth-child(3) { min-width: 5.5rem; }
   .exposure-matrix thead th:nth-child(n+4) { width: 3.75rem; }
   #matrix > p { font-size: 8pt; }
-  .register col { width: auto !important; }
-  .register col.analysis-column { width: 5rem !important; }
+  .register .analysis-heading, .register .analysis-value { white-space: normal; overflow-wrap: anywhere; }
+  .register tr { break-inside: avoid; }
   .register thead, .register .risk-id-heading, .register .risk-id-cell { position: static; }
   thead th, .register thead tr:first-child th { color: black; background: white; }
   .disclosure-arrow, .sort-column { display: none; }

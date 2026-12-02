@@ -65,6 +65,9 @@ const riskStorageKey = 'risk-register.rows';
 const scheduleStorageKey = 'risk-register.xer-schedule';
 const titles = { register: 'Register', matrix: 'Matrix', schedule: 'Mapping' };
 const registerView = document.querySelector('#register-view');
+const registerPrint = document.querySelector('#register-print');
+const printButton = document.querySelector('#print');
+const exportRegister = document.querySelector('#export-register');
 const registerFilters = document.querySelector('#register-filters');
 const registerFilterInputs = [...registerFilters.querySelectorAll('input')];
 const grid = document.querySelector('#grid');
@@ -484,26 +487,28 @@ function formatRiskId(id) {
   return 'R' + String(id).padStart(4, '0');
 }
 
-function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
+function renderRiskRow(body, risk, visibleGroups, focusedRiskId, printing) {
   const removed = risk[removedIndex] === true;
-  const editing = !removed && risk === editingRisk;
+  const editing = !printing && !removed && risk === editingRisk;
   const displayId = formatRiskId(risk[0]);
   const row = append(body, 'tr');
   row.classList.toggle('removed-risk', removed);
-  const action = append(rowActions, 'button');
-  action.type = 'button';
-  action.className = 'round-action risk-row-action';
-  action.title = 'Actions for risk ' + displayId + (removed ? ' (removed)' : '');
-  action.setAttribute('aria-label', action.title);
-  action.popoverTargetElement = rowMenu;
-  action.addEventListener('click', () => {
-    menuRisk = risk;
-    editRiskButton.textContent = editing ? 'Done' : 'Edit';
-    editRiskButton.disabled = removed;
-    removeRiskButton.textContent = riskRemovalAction(risk);
-    positionActionMenu(rowMenu, action);
-  });
-  rowActionButtons.push({ row, action, riskId: risk[0] });
+  if (!printing) {
+    const action = append(rowActions, 'button');
+    action.type = 'button';
+    action.className = 'round-action risk-row-action';
+    action.title = 'Actions for risk ' + displayId + (removed ? ' (removed)' : '');
+    action.setAttribute('aria-label', action.title);
+    action.popoverTargetElement = rowMenu;
+    action.addEventListener('click', () => {
+      menuRisk = risk;
+      editRiskButton.textContent = editing ? 'Done' : 'Edit';
+      editRiskButton.disabled = removed;
+      removeRiskButton.textContent = riskRemovalAction(risk);
+      positionActionMenu(rowMenu, action);
+    });
+    rowActionButtons.push({ row, action, riskId: risk[0] });
+  }
   let nameInput;
   const impactFields = new Map();
   const id = append(row, 'th', displayId);
@@ -555,7 +560,7 @@ function renderRiskRow(body, risk, visibleGroups, focusedRiskId) {
       input.setAttribute('aria-label', label + ' for risk ' + displayId);
       const printValue = append(cell, 'span', input.value);
       printValue.className = 'risk-print';
-      if (!removed) printValue.setAttribute('aria-hidden', 'true');
+      if (!removed && !printing) printValue.setAttribute('aria-hidden', 'true');
       if (index === impactTypeIndex || index === impactAmountIndex || index === impactDurationIndex ||
           index === impactRatingIndex) {
         impactFields.set(index, { input, printValue });
@@ -611,19 +616,16 @@ function filteredRiskRows() {
   ));
 }
 
-function renderRegister(focusGroup, focusedRiskId) {
-  rowMenu.hidePopover();
-  rowActionObserver.disconnect();
-  rowActionButtons.length = 0;
-  rowActions.replaceChildren();
+function buildRegisterTable(focusGroup, focusedRiskId, printing = false) {
   const table = document.createElement('table');
   table.className = 'register';
-  table.classList.toggle('has-collapsed-groups', collapsedGroups.size > 0);
+  table.classList.toggle('has-collapsed-groups', !printing && collapsedGroups.size > 0);
   const widths = [7.5, 15, 16, 24, 9, 12, 11, 9, 9, 9, 9, 9, 9, 9, 13, 9, 24];
+  const fullWidth = widths.reduce((total, width) => total + width, 0);
   let tableWidth = 0;
   let visibleColumns = 0;
   const visibleGroups = groups.map(([label, indices]) => {
-    const expanded = !collapsedGroups.has(label);
+    const expanded = printing || !collapsedGroups.has(label);
     const collapsedWidth = label === exposureGroup ? 11 : label === 'Response' ? widths[mitigationPlanIndex] : 10;
     const groupWidths = expanded ? indices.map(index => widths[index]) : [collapsedWidth];
     return { label, expanded, indices: expanded ? indices : [], widths: groupWidths };
@@ -633,7 +635,7 @@ function renderRegister(focusGroup, focusedRiskId) {
     const colgroup = append(table, 'colgroup');
     for (const [offset, width] of columnWidths.entries()) {
       const column = append(colgroup, 'col');
-      column.style.width = width + 'rem';
+      column.style.width = printing ? (width / fullWidth * 100) + '%' : width + 'rem';
       if (analysisColumns.has(indices?.[offset])) column.className = 'analysis-column';
     }
     tableWidth += columnWidths.reduce((sum, width) => sum + width, 0);
@@ -688,7 +690,7 @@ function renderRegister(focusGroup, focusedRiskId) {
   let riskNameToFocus;
   const results = filteredRiskRows();
   for (const risk of results) {
-    const nameInput = renderRiskRow(body, risk, visibleGroups, focusedRiskId);
+    const nameInput = renderRiskRow(body, risk, visibleGroups, focusedRiskId, printing);
     if (nameInput) riskNameToFocus = nameInput;
   }
   if (!results.length) {
@@ -696,6 +698,15 @@ function renderRegister(focusGroup, focusedRiskId) {
     const message = riskRows.length ? 'No risks match these filters.' : 'No risks recorded.';
     append(emptyRow, 'td', message).colSpan = visibleColumns;
   }
+  return { table, head, buttonToFocus, riskNameToFocus };
+}
+
+function renderRegister(focusGroup, focusedRiskId) {
+  rowMenu.hidePopover();
+  rowActionObserver.disconnect();
+  rowActionButtons.length = 0;
+  rowActions.replaceChildren();
+  const { table, head, buttonToFocus, riskNameToFocus } = buildRegisterTable(focusGroup, focusedRiskId);
   const scrollLeft = grid.scrollLeft;
   grid.replaceChildren(table);
   grid.scrollLeft = scrollLeft;
@@ -935,7 +946,53 @@ function appendActivityShape(row, activity) {
   });
 }
 
+async function saveExcelExport(path, workbook) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(workbook),
+  });
+  if (response.status === 404) throw new Error('Restart the Risk Register server to enable this export.');
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result.file;
+}
+
+exportRegister.addEventListener('click', async () => {
+  if (view !== 'register') return;
+  if (filePreview) {
+    notice.textContent = 'Open the local Risk Register app to export Register.';
+    return;
+  }
+  exportRegister.disabled = true;
+  notice.textContent = 'Exporting Register…';
+  try {
+    const order = [0, ...groups.flatMap(([, indices]) => indices)];
+    const headers = order.map(index => columns[index]);
+    const rows = sortedRiskRows().map(risk => {
+      const values = order.map(index => {
+        if (index === 0) return formatRiskId(risk[0]);
+        if (index === activityIdIndex) return activeActivityLinks(risk[index]);
+        if (index === 13) return priorityScore(risk);
+        if (index === impactAmountIndex || index === impactDurationIndex) {
+          const estimate = formatImpactValue(risk[index], index === impactAmountIndex);
+          return estimate ? estimateNumber(estimate) : risk[index] ?? '';
+        }
+        return risk[index] ?? '';
+      });
+      return { values, removed: risk[removedIndex] === true };
+    });
+    const file = await saveExcelExport('/api/register-export', { project: importedSchedule?.projectId, headers, rows });
+    notice.textContent = 'Saved ' + file + '.';
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    exportRegister.disabled = false;
+  }
+});
+
 exportMapping.addEventListener('click', async () => {
+  if (view !== 'schedule') return;
   if (filePreview || !importedSchedule?.projectId) {
     notice.textContent = filePreview ? 'Open the schedule library to export Mapping.' : 'Import a P6 schedule before exporting Mapping.';
     return;
@@ -963,15 +1020,8 @@ exportMapping.addEventListener('click', async () => {
       durationPreset: matchChoice(uncertaintyChoices, selections?.duration) || defaultUncertainty,
       costPreset: matchChoice(uncertaintyChoices, selections?.cost) || defaultUncertainty,
     });
-    const response = await fetch('/api/mapping-export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mapping.workbook),
-    });
-    if (response.status === 404) throw new Error('Restart the Risk Register server to enable Mapping exports.');
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
-    notice.textContent = ['Saved ' + result.file + '.', ...mapping.messages].join(' ');
+    const file = await saveExcelExport('/api/mapping-export', mapping.workbook);
+    notice.textContent = ['Saved ' + file + '.', ...mapping.messages].join(' ');
   } catch (error) {
     notice.textContent = error.message;
   } finally {
@@ -1039,6 +1089,10 @@ function render() {
   const showRegister = view === 'register';
   const showMatrix = view === 'matrix';
   const showSchedule = view === 'schedule';
+  printButton.hidden = !showRegister;
+  exportRegister.hidden = !showRegister;
+  exportMapping.hidden = !showSchedule;
+  document.body.classList.toggle('print-register', showRegister);
   title.textContent = titles[view];
   for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   registerFilters.hidden = !showRegister;
@@ -1394,6 +1448,12 @@ async function importSchedule(filename, projectKey) {
   }
 }
 
-document.querySelector('#print').addEventListener('click', () => window.print());
+printButton.addEventListener('click', () => {
+  if (view === 'register') window.print();
+});
+window.addEventListener('beforeprint', () => {
+  if (view === 'register') registerPrint.replaceChildren(buildRegisterTable(undefined, undefined, true).table);
+});
+window.addEventListener('afterprint', () => registerPrint.replaceChildren());
 if (typeof riskMatrix !== 'undefined') renderMatrix(riskMatrix);
 render();

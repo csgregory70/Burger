@@ -116,3 +116,63 @@ export function buildAcumenWorkbook(template, { events, links }) {
       [...shared.keys()].join('') + end));
   return writeZip(files);
 }
+
+export function buildRegisterWorkbook({ headers, rows }) {
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const documentRel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const packageRel = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const relationships = entries => xml + '<Relationships xmlns="' + packageRel + '">' + entries.join('') + '</Relationships>';
+  const sizes = new Map([['ID', 10], ['Group', 25], ['Name', 30], ['Statement', 48], ['Owner', 20],
+    ['Activity ID', 22], ['Trigger', 22], ['Mitigation Plan / Comments', 48]]);
+  const cols = headers.map((header, index) => '<col min="' + (index + 1) + '" max="' + (index + 1) +
+    '" width="' + (sizes.get(header) ?? 17) + '" customWidth="1"/>').join('');
+  const styles = [
+    [0, 0, 0], [1, 2, 0], [2, 0, 0], [0, 0, 164], [0, 0, 165], [2, 0, 164], [2, 0, 165],
+  ].map(([font, fill, format]) => '<xf numFmtId="' + format + '" fontId="' + font + '" fillId="' + fill +
+    '" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyAlignment="1">' +
+    '<alignment vertical="top" wrapText="1"/></xf>').join('');
+  function formatRow(values, number, removed) {
+    const cells = values.map((value, index) => {
+      const style = number === 1 ? 1 : removed ? 2 : 0;
+      if (value === '' || value === null) return '<c s="' + style + '"/>';
+      if (typeof value === 'number') {
+        const numericStyle = headers[index] === 'Amount' ? (removed ? 5 : 3) :
+          headers[index] === 'Duration' ? (removed ? 6 : 4) : style;
+        return '<c s="' + numericStyle + '"><v>' + value + '</v></c>';
+      }
+      return '<c s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' + escapeXml(value) + '</t></is></c>';
+    });
+    return '<row r="' + number + '">' + cells.join('') + '</row>';
+  }
+  const data = formatRow(headers, 1, false) + rows.map(({ values, removed }, index) => formatRow(values, index + 2, removed)).join('');
+  return writeZip(new Map([
+    ['[Content_Types].xml', xml + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="' + contentType + 'sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="' + contentType + 'worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="' + contentType + 'styles+xml"/></Types>'],
+    ['_rels/.rels', relationships(['<Relationship Id="rId1" Type="' + documentRel + '/officeDocument" Target="xl/workbook.xml"/>'])],
+    ['xl/workbook.xml', xml + '<workbook xmlns="' + main + '" xmlns:r="' + documentRel + '">' +
+      '<sheets><sheet name="Register" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', relationships([
+      '<Relationship Id="rId1" Type="' + documentRel + '/worksheet" Target="worksheets/sheet1.xml"/>',
+      '<Relationship Id="rId2" Type="' + documentRel + '/styles" Target="styles.xml"/>',
+    ])],
+    ['xl/styles.xml', xml + '<styleSheet xmlns="' + main + '">' +
+      '<numFmts count="2"><numFmt numFmtId="164" formatCode="$#,##0.00;-$#,##0.00"/>' +
+      '<numFmt numFmtId="165" formatCode="0&quot; cd&quot;"/></numFmts>' +
+      '<fonts count="3"><font><sz val="11"/><name val="Aptos"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Aptos"/></font>' +
+      '<font><strike/><sz val="11"/><name val="Aptos"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF435A70"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="7">' + styles + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'],
+    ['xl/worksheets/sheet1.xml', xml + '<worksheet xmlns="' + main + '"><dimension ref="A1:Q' + (rows.length + 1) +
+      '"/><cols>' + cols + '</cols><sheetData>' + data + '</sheetData></worksheet>'],
+  ]));
+}

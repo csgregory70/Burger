@@ -4,7 +4,7 @@ import { mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { buildAcumenWorkbook } from './acumen-workbook.js';
+import { buildAcumenWorkbook, buildRegisterWorkbook } from './acumen-workbook.js';
 import { listXerFiles, readXerFile } from './xer-library.js';
 
 const host = process.env.HOST || '127.0.0.1';
@@ -108,34 +108,36 @@ function json(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function readMapping(request) {
+async function readExportData(request) {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    throw new RequestError(415, 'Send Mapping data as JSON.');
+    throw new RequestError(415, 'Send the export data as JSON.');
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 16 * 1024 * 1024) throw new RequestError(413, 'This Mapping export is too large.');
+    if (size > 16 * 1024 * 1024) throw new RequestError(413, 'This export is too large.');
     chunks.push(chunk);
   }
-  let mapping;
   try {
-    mapping = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new RequestError(400, 'Send valid Mapping data.');
+    throw new RequestError(400, 'Send valid export data.');
   }
+}
+
+function validExportRow(row, width) {
+  return Array.isArray(row) && row.length === width && row.every(value => value === null || Number.isFinite(value) ||
+    (typeof value === 'string' && value.length <= 32767));
+}
+
+async function saveMapping(mapping) {
   const validRows = rows => Array.isArray(rows) && rows.length <= 1_048_574 && rows.every(row =>
-    Array.isArray(row) && row.length === 12 && row.every(value => value === null || Number.isFinite(value) ||
-      (typeof value === 'string' && value.length <= 32767)));
+    validExportRow(row, 12));
   if (typeof mapping?.project !== 'string' || !mapping.project.trim() ||
       !validRows(mapping.events) || !mapping.events.length || !validRows(mapping.links)) {
     throw new RequestError(400, 'Mapping requires a project name, Events, and Links in columns A–L.');
   }
-  return mapping;
-}
-
-async function saveMapping(mapping) {
   let template;
   try {
     template = await readFile(exportTemplate);
@@ -144,9 +146,23 @@ async function saveMapping(mapping) {
     throw new RequestError(409, 'The Mapping template is unavailable. Check Risk Register - Risk Register #1.xlsx in the project folder.');
   }
   const workbook = buildAcumenWorkbook(template, mapping);
+  return saveWorkbook(workbook, mapping.project, 'Risk Mapping');
+}
+
+function saveRegister(register) {
+  if (!validExportRow(register?.headers, 17) || !register.headers.every(value => typeof value === 'string') ||
+      !Array.isArray(register.rows) || register.rows.length > 1_048_575 ||
+      !register.rows.every(row => typeof row?.removed === 'boolean' && validExportRow(row.values, 17))) {
+    throw new RequestError(400, 'Register export requires the 17 Register columns.');
+  }
+  const project = typeof register.project === 'string' ? register.project : '';
+  return saveWorkbook(buildRegisterWorkbook(register), project, 'Risk Register');
+}
+
+async function saveWorkbook(workbook, projectName, title) {
   const { year, day, month } = Object.fromEntries(exportDate.formatToParts(new Date()).map(part => [part.type, part.value]));
-  const project = mapping.project.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').trim().slice(0, 100).replace(/[. ]+$/, '') || 'Project';
-  const base = year + day + month + ' ' + project + ' Risk Mapping';
+  const project = projectName.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').trim().slice(0, 100).replace(/[. ]+$/, '');
+  const base = [year + day + month, project, title].filter(Boolean).join(' ');
   await mkdir(exportDirectory, { recursive: true });
   for (let index = 1; ; index++) {
     const filename = base + (index > 1 ? ' (' + index + ')' : '') + '.xlsx';
@@ -183,12 +199,14 @@ createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
       return response.end(content);
     }
-    if (path === '/api/mapping-export' && request.method === 'POST') {
+    if ((path === '/api/mapping-export' || path === '/api/register-export') && request.method === 'POST') {
       const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
       if (!local || request.headers.origin !== 'http://' + request.headers.host) {
-        throw new RequestError(403, 'Open the local Risk Register app to export Mapping.');
+        throw new RequestError(403, 'Open the local Risk Register app to export to Excel.');
       }
-      return json(response, 201, { file: await saveMapping(await readMapping(request)) });
+      const data = await readExportData(request);
+      const file = path === '/api/register-export' ? await saveRegister(data) : await saveMapping(data);
+      return json(response, 201, { file });
     }
     if (request.method === 'GET' && (path === '/api/xer-files' || path === '/api/xer')) {
       const requestHost = (request.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
