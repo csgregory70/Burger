@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { listXerFiles, readXerFile } from './xer-library.js';
@@ -32,9 +33,7 @@ const assets = new Map([
   ['/style.css', ['text/css; charset=utf-8', 'style.css']],
   ['/psc-logo.jpg', ['image/jpeg', 'psc-logo.jpg']],
   ['/risk-matrix.js', ['text/javascript; charset=utf-8', 'risk-matrix.js']],
-].map(([path, [type, file]]) => [
-  path, [type, readFileSync(new URL('./public/' + file, import.meta.url))],
-]));
+]);
 const list = db.prepare('SELECT * FROM risks ORDER BY likelihood * impact DESC, id DESC');
 const insert = db.prepare(`
   INSERT INTO risks (title, project, owner, likelihood, impact, status, response)
@@ -109,8 +108,10 @@ createServer(async (request, response) => {
     const path = url.pathname;
     const asset = assets.get(path);
     if (asset && request.method === 'GET') {
-      response.writeHead(200, { 'Content-Type': asset[0] });
-      return response.end(asset[1]);
+      const [type, file] = asset;
+      const content = await readFile(new URL('./public/' + file, import.meta.url));
+      response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      return response.end(content);
     }
     if (request.method === 'GET' && (path === '/api/xer-files' || path === '/api/xer')) {
       const requestHost = (request.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');

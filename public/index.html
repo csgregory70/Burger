@@ -84,8 +84,20 @@
               </label>
             </div>
           </details>
+          <details id="schedule-filters" open hidden>
+            <summary>Filters</summary>
+            <p id="schedule-filter-hint">Use double quotes for an exact match.</p>
+            <div class="schedule-filter-fields">
+              <label>WBS <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
+              <label>Activity ID <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
+              <label>Activity Name <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
+              <label>Risk ID <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
+              <label>Risk Name <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
+            </div>
+          </details>
         </div>
         <p id="schedule-empty">Import a P6 XER file to see schedule activities.</p>
+        <p id="schedule-no-match" role="status" hidden>No activities match these filters.</p>
         <div class="table-scroll" id="schedule-grid" tabindex="0" role="region" aria-labelledby="view-title" hidden>
           <table>
             <thead>
@@ -104,7 +116,7 @@
             <tbody></tbody>
           </table>
         </div>
-        <div id="schedule-activity-menu" class="row-action-menu" popover>
+        <div id="schedule-row-menu" class="row-action-menu" popover>
           <button type="button" autofocus>Remove</button>
         </div>
       </div>

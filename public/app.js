@@ -51,6 +51,8 @@ const impactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', curre
 const scheduleShapes = ['Triangle', 'Normal', 'Uniform', 'BetaPert', 'TriGen'];
 const uncertaintyChoices = ['Very Conservative', 'Conservative', 'Realistic', 'Aggressive', 'Very Aggressive'];
 const collapsedWbs = new Set();
+const collapsedFilteredWbs = new Set();
+const unassignedWbs = { id: 'unassigned', name: 'Unassigned WBS' };
 const removedScheduleIds = new Set();
 const labels = ['Very Low', 'Low', 'Medium', 'High', 'Very High'];
 const ratingCodes = ['VL', 'L', 'M', 'H', 'VH'];
@@ -76,8 +78,11 @@ const activityUncertaintyNoMatch = document.querySelector('#activity-uncertainty
 const scheduleView = document.querySelector('#schedule-view');
 const scheduleGrid = document.querySelector('#schedule-grid');
 const scheduleEmpty = document.querySelector('#schedule-empty');
-const scheduleActivityMenu = document.querySelector('#schedule-activity-menu');
-const toggleScheduleActivity = scheduleActivityMenu.querySelector('button');
+const scheduleFilters = document.querySelector('#schedule-filters');
+const scheduleFilterInputs = [...scheduleFilters.querySelectorAll('input')];
+const scheduleNoMatch = document.querySelector('#schedule-no-match');
+const scheduleRowMenu = document.querySelector('#schedule-row-menu');
+const toggleScheduleRow = scheduleRowMenu.querySelector('button');
 const notice = document.querySelector('#notice');
 const tabs = [...document.querySelectorAll('[data-view]')];
 const collapsedGroups = new Set();
@@ -90,7 +95,9 @@ let registerSort;
 const filePreview = location.protocol === 'file:';
 let view = location.hash === '#schedule' || (filePreview && !location.hash) ? 'schedule' : 'register';
 let importedSchedule;
-let selectedScheduleActivity;
+let wbsDefinitions = new Map();
+let removedWbsIds = new Set();
+let selectedScheduleRow;
 
 function append(parent, tag, text = '') {
   const element = document.createElement(tag);
@@ -242,7 +249,7 @@ function impactBaseline(risk, isAmount) {
   const field = isAmount ? 'totalCost' : 'originalDurationDays';
   let total = 0;
   for (const activity of importedSchedule.activities) {
-    if (!ids.has(activity.id) || activity.removed) continue;
+    if (!ids.has(activity.id)) continue;
     const value = activity[field];
     if (!Number.isFinite(value) || value < 0) return null;
     total += value;
@@ -759,30 +766,64 @@ function renderMatrix({ matrix: ratings, scoreThresholds, severity, uncertainty 
   matrix.replaceChildren(cards);
 }
 
-function updateScheduleActivityRow(row, button, activity) {
-  row.classList.toggle('removed-activity', activity.removed === true);
-  button.title = 'Actions for activity ' + activity.id + (activity.removed ? ' (removed)' : '');
+function appendScheduleAction(row) {
+  const cell = append(row, 'td');
+  cell.className = 'schedule-activity-actions';
+  const button = append(cell, 'button');
+  button.type = 'button';
+  button.className = 'round-action schedule-row-action';
+  button.popoverTargetElement = scheduleRowMenu;
+  return button;
+}
+
+function labelScheduleAction(button, label, removed) {
+  button.title = 'Actions for ' + label + (removed ? ' (removed)' : '');
   button.setAttribute('aria-label', button.title);
 }
 
-function groupScheduleRows(rows, activities, wbs) {
+function updateScheduleActivityRow(row, button, activity) {
+  const removed = removedScheduleIds.has(activity.id);
+  row.classList.toggle('removed-activity', removed);
+  labelScheduleAction(button, 'activity ' + activity.id, removed);
+}
+
+function activityWbsId(activity) {
+  return wbsDefinitions.has(activity.wbsId) ? activity.wbsId : unassignedWbs.id;
+}
+
+function* wbsAncestors(id) {
+  const visited = new Set();
+  let group = wbsDefinitions.get(id);
+  while (group && !visited.has(group.id)) {
+    visited.add(group.id);
+    yield group;
+    group = wbsDefinitions.get(group.parentId);
+  }
+}
+
+function isWbsRemoved(id) {
+  if (removedWbsIds.has(id)) return true;
+  if (!removedWbsIds.size) return false;
+  for (const group of wbsAncestors(id)) {
+    if (removedWbsIds.has(group.id)) return true;
+  }
+  return false;
+}
+
+function wbsLabel(group) {
+  return [...new Set([group.code, group.name].filter(Boolean))].join(' — ') || group.id;
+}
+
+function groupScheduleRows(rows, activities, collapsed) {
   const toggleAllWbs = document.querySelector('#toggle-all-wbs');
-  toggleAllWbs.hidden = !wbs?.length || !activities.length;
+  toggleAllWbs.hidden = !wbsDefinitions.size || !activities.length;
   toggleAllWbs.onclick = null;
   if (toggleAllWbs.hidden) return rows;
-  const definitions = new Map(wbs.map(group => [group.id, group]));
   const root = { children: new Map(), activities: [] };
   const groupButtons = new Map();
   [...rows.children].forEach((row, index) => {
-    const path = [];
-    const visited = new Set();
-    let group = definitions.get(activities[index].wbsId);
-    while (group && !visited.has(group.id)) {
-      path.unshift(group);
-      visited.add(group.id);
-      group = definitions.get(group.parentId);
-    }
-    if (!path.length) path.push({ id: 'unassigned', name: 'Unassigned WBS' });
+    const path = [...wbsAncestors(activities[index].wbsId)].reverse();
+    if (!path.length) path.push(unassignedWbs);
     let node = root;
     for (const definition of path) {
       if (!node.children.has(definition.id)) {
@@ -795,14 +836,14 @@ function groupScheduleRows(rows, activities, wbs) {
 
   function setVisibility(node, hidden) {
     node.row.hidden = hidden;
-    const hideChildren = hidden || collapsedWbs.has(node.id);
+    const hideChildren = hidden || collapsed.has(node.id);
     for (const activity of node.activities) activity.hidden = hideChildren;
     for (const child of node.children.values()) setVisibility(child, hideChildren);
   }
 
   const grouped = document.createDocumentFragment();
   const columnCount = [...scheduleGrid.querySelector('thead tr').cells].reduce((total, cell) => total + cell.colSpan, 0);
-  const hasExpandedGroups = () => [...groupButtons.keys()].some(id => !collapsedWbs.has(id));
+  const hasExpandedGroups = () => [...groupButtons.keys()].some(id => !collapsed.has(id));
   function updateToggleAll() {
     const expanded = hasExpandedGroups();
     toggleAllWbs.setAttribute('aria-expanded', String(expanded));
@@ -812,19 +853,25 @@ function groupScheduleRows(rows, activities, wbs) {
   function appendGroup(node, depth) {
     node.row = append(grouped, 'tr');
     node.row.className = 'wbs-group';
+    const label = wbsLabel(node);
+    const removed = isWbsRemoved(node.id);
+    node.row.classList.toggle('removed-wbs', removed);
+    const action = appendScheduleAction(node.row);
+    action.dataset.wbsId = node.id;
+    labelScheduleAction(action, 'WBS ' + label, removed);
     const cell = append(node.row, 'th');
-    cell.colSpan = columnCount;
+    cell.colSpan = columnCount - 1;
     const button = append(cell, 'button');
     groupButtons.set(node.id, button);
     button.type = 'button';
     button.style.paddingInlineStart = (0.7 + depth) + 'rem';
-    button.setAttribute('aria-expanded', String(!collapsedWbs.has(node.id)));
+    button.setAttribute('aria-expanded', String(!collapsed.has(node.id)));
     appendDisclosureArrow(button);
-    append(button, 'span', [...new Set([node.code, node.name].filter(Boolean))].join(' — ') || node.id);
+    append(button, 'span', label);
     button.addEventListener('click', () => {
-      if (collapsedWbs.has(node.id)) collapsedWbs.delete(node.id);
-      else collapsedWbs.add(node.id);
-      button.setAttribute('aria-expanded', String(!collapsedWbs.has(node.id)));
+      if (collapsed.has(node.id)) collapsed.delete(node.id);
+      else collapsed.add(node.id);
+      button.setAttribute('aria-expanded', String(!collapsed.has(node.id)));
       setVisibility(node, false);
       updateToggleAll();
     });
@@ -838,11 +885,11 @@ function groupScheduleRows(rows, activities, wbs) {
     setVisibility(group, false);
   }
   toggleAllWbs.onclick = () => {
-    const collapse = hasExpandedGroups();
+    const shouldCollapse = hasExpandedGroups();
     for (const [id, button] of groupButtons) {
-      if (collapse) collapsedWbs.add(id);
-      else collapsedWbs.delete(id);
-      button.setAttribute('aria-expanded', String(!collapse));
+      if (shouldCollapse) collapsed.add(id);
+      else collapsed.delete(id);
+      button.setAttribute('aria-expanded', String(!shouldCollapse));
     }
     for (const group of groups) setVisibility(group, false);
     updateToggleAll();
@@ -851,9 +898,22 @@ function groupScheduleRows(rows, activities, wbs) {
   return grouped;
 }
 
+function matchesScheduleFilter(value, { query, exact }) {
+  if (!query) return true;
+  const text = String(value ?? '').trim().toLowerCase();
+  return exact ? text === query : text.includes(query);
+}
+
 function renderScheduleActivities() {
-  scheduleActivityMenu.hidePopover();
+  scheduleRowMenu.hidePopover();
   const activities = importedSchedule?.activities ?? [];
+  const filters = scheduleFilterInputs.map(input => {
+    const text = input.value.trim().toLowerCase();
+    const quoted = text.match(/^"(.*)"$/);
+    return { query: (quoted?.[1] ?? text).trim(), exact: Boolean(quoted) };
+  });
+  const [wbsFilter, idFilter, nameFilter, riskIdFilter, riskNameFilter] = filters;
+  const collapsed = filters.some(filter => filter.query) ? collapsedFilteredWbs : collapsedWbs;
   const risksByActivity = new Map();
   for (const risk of riskRows) {
     if (risk[removedIndex] || risk[groupIndex] === 'Delete') continue;
@@ -865,28 +925,40 @@ function renderScheduleActivities() {
     }
   }
   const rows = document.createDocumentFragment();
+  const matchingActivities = [];
   for (const [index, activity] of activities.entries()) {
+    if (!matchesScheduleFilter(activity.id, idFilter) || !matchesScheduleFilter(activity.name, nameFilter)) continue;
+    if (wbsFilter.query) {
+      const path = [...wbsAncestors(activity.wbsId)];
+      if (!path.length) path.push(unassignedWbs);
+      if (!path.some(group => [group.code, group.name, wbsLabel(group)].some(value => matchesScheduleFilter(value, wbsFilter)))) continue;
+    }
+    const linkedRisks = risksByActivity.get(activity.id);
+    if ((riskIdFilter.query || riskNameFilter.query) && ![...(linkedRisks ?? [])].some(([id, name]) =>
+      matchesScheduleFilter(id, riskIdFilter) && matchesScheduleFilter(name, riskNameFilter))) continue;
+    matchingActivities.push(activity);
     const row = append(rows, 'tr');
-    const actionCell = append(row, 'td');
-    actionCell.className = 'schedule-activity-actions';
-    const action = append(actionCell, 'button');
-    action.type = 'button';
-    action.className = 'round-action schedule-activity-action';
+    const action = appendScheduleAction(row);
     action.dataset.activityIndex = index;
-    action.popoverTargetElement = scheduleActivityMenu;
     updateScheduleActivityRow(row, action, activity);
     append(row, 'th', activity.id).scope = 'row';
     append(row, 'td', activity.name);
-    const linkedRisks = risksByActivity.get(activity.id);
     const riskIds = linkedRisks ? [...linkedRisks.keys()] : [];
     const riskNames = linkedRisks ? [...linkedRisks.values()] : [];
     append(row, 'td', riskIds.join(', '));
     append(row, 'td', riskNames.some(Boolean) ? riskNames.map(name => name || '—').join('; ') : '');
   }
-  scheduleGrid.querySelector('tbody').replaceChildren(groupScheduleRows(rows, activities, importedSchedule?.wbs));
-  scheduleGrid.hidden = activities.length === 0;
+  scheduleGrid.querySelector('tbody').replaceChildren(groupScheduleRows(rows, matchingActivities, collapsed));
+  scheduleGrid.hidden = matchingActivities.length === 0;
   scheduleEmpty.hidden = activities.length > 0;
+  scheduleFilters.hidden = activities.length === 0;
+  scheduleNoMatch.hidden = activities.length === 0 || matchingActivities.length > 0;
 }
+
+scheduleFilters.addEventListener('input', () => {
+  collapsedFilteredWbs.clear();
+  renderScheduleActivities();
+});
 
 function linkedImpactPoints(impact, baseline, limits, factors, shape) {
   const [minFactor = 1, likelyFactor = 1, maxFactor = 1] = factors;
@@ -980,7 +1052,7 @@ function renderActivityUncertainty() {
     }
   }
   const activities = importedSchedule.activities.filter(activity =>
-    !activity.removed && activity.status !== 'TK_Complete' &&
+    !removedScheduleIds.has(activity.id) && activity.status !== 'TK_Complete' &&
     (!activity.type || activity.type === 'TT_Task' || impactsByActivity.has(activity.id)));
   activityUncertaintyEmpty.hidden = activities.length > 0;
   activityUncertaintyGrid.hidden = activities.length === 0;
@@ -1079,7 +1151,7 @@ function render() {
   if (showRegister) renderRegister();
   else rowMenu.hidePopover();
   if (showSchedule) renderScheduleActivities();
-  else scheduleActivityMenu.hidePopover();
+  else scheduleRowMenu.hidePopover();
   if (showUncertainty) renderActivityUncertainty();
 }
 
@@ -1234,8 +1306,9 @@ if (filePreview) {
 function updateActivitySuggestions() {
   const options = document.createDocumentFragment();
   removedScheduleIds.clear();
-  for (const { id, name, removed } of importedSchedule.activities) {
-    if (removed) {
+  for (const activity of importedSchedule.activities) {
+    const { id, name, removed } = activity;
+    if (removed || isWbsRemoved(activityWbsId(activity))) {
       removedScheduleIds.add(id);
       continue;
     }
@@ -1247,8 +1320,14 @@ function updateActivitySuggestions() {
 }
 
 function setImportedSchedule(schedule) {
-  if (schedule.projectId !== importedSchedule?.projectId) collapsedWbs.clear();
+  if (schedule.projectId !== importedSchedule?.projectId) {
+    collapsedWbs.clear();
+    collapsedFilteredWbs.clear();
+    for (const input of scheduleFilterInputs) input.value = '';
+  }
   importedSchedule = schedule;
+  wbsDefinitions = new Map((schedule.wbs ?? []).map(group => [group.id, group]));
+  removedWbsIds = new Set(schedule.removedWbsIds);
   for (const select of uncertaintySelects) {
     select.value = schedule.uncertainty?.[select.dataset.uncertainty] ?? '';
     select.disabled = false;
@@ -1267,25 +1346,44 @@ function saveImportedSchedule() {
 }
 
 scheduleGrid.addEventListener('click', event => {
-  const button = event.target.closest('.schedule-activity-action');
+  const button = event.target.closest('.schedule-row-action');
   if (!button) return;
-  const activity = importedSchedule.activities[Number(button.dataset.activityIndex)];
-  selectedScheduleActivity = { activity, button, row: button.closest('tr') };
-  toggleScheduleActivity.textContent = activity.removed ? 'Reinstate' : 'Remove';
-  positionActionMenu(scheduleActivityMenu, button);
+  const { activityIndex, wbsId } = button.dataset;
+  const activity = importedSchedule.activities[Number(activityIndex)];
+  const parentWbsId = activity ? activityWbsId(activity) : wbsDefinitions.get(wbsId)?.parentId;
+  selectedScheduleRow = { activity, button, wbsId };
+  toggleScheduleRow.disabled = isWbsRemoved(parentWbsId);
+  if (toggleScheduleRow.disabled) toggleScheduleRow.textContent = 'Restore parent WBS first';
+  else if (activity) toggleScheduleRow.textContent = activity.removed ? 'Reinstate' : 'Remove';
+  else toggleScheduleRow.textContent = removedWbsIds.has(wbsId) ? 'Restore WBS' : 'Remove WBS';
+  positionActionMenu(scheduleRowMenu, button);
 });
 
-scheduleGrid.addEventListener('scroll', () => scheduleActivityMenu.hidePopover());
+scheduleGrid.addEventListener('scroll', () => scheduleRowMenu.hidePopover());
 
-toggleScheduleActivity.addEventListener('click', () => {
-  const { activity, button, row } = selectedScheduleActivity;
-  activity.removed = !activity.removed;
-  updateScheduleActivityRow(row, button, activity);
-  updateActivitySuggestions();
-  scheduleActivityMenu.hidePopover();
+function finishScheduleRemoval(button, message) {
+  scheduleRowMenu.hidePopover();
   button.focus({ preventScroll: true });
-  const message = 'Activity ' + activity.id + (activity.removed ? ' removed.' : ' reinstated.');
   notice.textContent = saveImportedSchedule() ? message : message + ' This change applies until you refresh or close this page.';
+}
+
+toggleScheduleRow.addEventListener('click', () => {
+  const { activity, button, wbsId } = selectedScheduleRow;
+  if (activity) {
+    activity.removed = !activity.removed;
+    updateActivitySuggestions();
+    updateScheduleActivityRow(button.closest('tr'), button, activity);
+    finishScheduleRemoval(button, 'Activity ' + activity.id + (activity.removed ? ' removed.' : ' reinstated.'));
+    return;
+  }
+  const restored = removedWbsIds.delete(wbsId);
+  if (!restored) removedWbsIds.add(wbsId);
+  importedSchedule.removedWbsIds = [...removedWbsIds];
+  updateActivitySuggestions();
+  renderScheduleActivities();
+  const action = scheduleGrid.querySelector('[data-wbs-id="' + CSS.escape(wbsId) + '"]');
+  const label = wbsLabel(wbsDefinitions.get(wbsId) ?? unassignedWbs);
+  finishScheduleRemoval(action, label + (restored ? ' restored.' : ' removed.'));
 });
 
 try {
@@ -1419,6 +1517,7 @@ async function importSchedule(filename, projectKey) {
         (importedSchedule.projectKey == null || importedSchedule.projectKey === schedule.projectKey)) {
       const previousActivities = new Map(importedSchedule.activities.map(activity => [activity.id, activity]));
       schedule.uncertainty = importedSchedule.uncertainty;
+      schedule.removedWbsIds = importedSchedule.removedWbsIds;
       for (const activity of schedule.activities) {
         const previous = previousActivities.get(activity.id);
         if (previous?.removed) activity.removed = true;
