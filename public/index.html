@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="./style.css">
   <script src="./risk-matrix.js" defer></script>
   <script src="./xer-import.js" defer></script>
+  <script src="./acumen-export.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -16,25 +17,31 @@
       <strong class="draft-label">DRAFT</strong>
     </div>
     <h1>Risk Register</h1>
-    <button id="export-acumen" type="button" disabled>Export to Acumen</button>
+    <button id="export-mapping" type="button">Export Mapping</button>
     <button id="print" type="button">Print / Save PDF</button>
   </header>
   <main class="workspace">
     <nav aria-label="Workbook views">
       <button type="button" data-view="schedule" aria-pressed="false">Mapping</button>
-      <div class="register-tab">
-        <button id="toggle-all" type="button" aria-controls="grid" aria-expanded="true" aria-label="Collapse all column groups" title="Collapse all column groups">
-          <span class="disclosure-arrow" aria-hidden="true"></span>
-        </button>
-        <button type="button" data-view="register" aria-pressed="true">Register</button>
-      </div>
+      <button type="button" data-view="register" aria-pressed="true">Register</button>
       <button type="button" data-view="matrix" aria-pressed="false">Matrix</button>
-      <button type="button" data-view="uncertainty" aria-controls="activity-uncertainty-view" aria-pressed="false">Activity Uncertainty</button>
     </nav>
     <section aria-labelledby="view-title">
       <h2 id="view-title" hidden>Register</h2>
       <p id="notice" role="status"></p>
       <datalist id="schedule-activities"></datalist>
+      <details id="register-filters" class="sheet-filters">
+        <summary>Filters</summary>
+        <p id="register-filter-hint" class="filter-hint">Use double quotes for an exact match.</p>
+        <div class="filter-fields">
+            <label>Risk ID <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+            <label>Grouping <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+            <label>Owner <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+            <label>Activity ID <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+            <label>Type <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+            <label>Strategy <input type="search" aria-controls="grid" aria-describedby="register-filter-hint"></label>
+        </div>
+      </details>
       <div id="register-view">
         <button id="add-risk" class="round-action add-risk" type="button" aria-label="Add risk" aria-controls="grid" title="Add risk"></button>
         <div class="table-scroll" id="grid" tabindex="0" role="region" aria-labelledby="view-title"></div>
@@ -46,17 +53,6 @@
         </div>
       </div>
       <div id="matrix" hidden></div>
-      <div id="activity-uncertainty-view" hidden>
-        <p id="activity-uncertainty-empty">Import a P6 XER schedule in Mapping to see activity uncertainty.</p>
-        <label class="activity-uncertainty-filter" for="activity-id-filter" hidden>
-          Activity ID
-          <input id="activity-id-filter" type="search" aria-controls="activity-uncertainty-grid">
-        </label>
-        <p id="activity-uncertainty-no-match" role="status" hidden>No activities match this ID.</p>
-        <div class="table-scroll" id="activity-uncertainty-grid" tabindex="0" role="region" aria-label="Activity Uncertainty results" hidden>
-          <table></table>
-        </div>
-      </div>
       <div id="schedule-view" hidden>
         <div class="schedule-panels">
           <details id="schedule-inputs">
@@ -70,7 +66,7 @@
               <small id="xer-selector-status" role="status"></small>
             </div>
           </details>
-          <details id="schedule-uncertainty" open>
+          <details id="schedule-uncertainty">
             <summary>Uncertainty &amp; Shape</summary>
             <div class="uncertainty-controls">
               <label for="duration-uncertainty">Duration
@@ -84,10 +80,10 @@
               </label>
             </div>
           </details>
-          <details id="schedule-filters" open hidden>
+          <details id="schedule-filters" class="sheet-filters" hidden>
             <summary>Filters</summary>
-            <p id="schedule-filter-hint">Use double quotes for an exact match.</p>
-            <div class="schedule-filter-fields">
+            <p id="schedule-filter-hint" class="filter-hint">Use double quotes for an exact match.</p>
+            <div class="filter-fields">
               <label>WBS <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
               <label>Activity ID <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
               <label>Activity Name <input type="search" aria-controls="schedule-grid" aria-describedby="schedule-filter-hint"></label>
@@ -103,7 +99,7 @@
             <thead>
               <tr>
                 <th scope="col" class="schedule-activity-actions" aria-label="Actions">
-                  <button id="toggle-all-wbs" type="button" aria-controls="schedule-grid" aria-expanded="true" hidden>
+                  <button id="toggle-all-wbs" type="button" aria-controls="schedule-grid" aria-expanded="false" hidden>
                     <span class="disclosure-arrow" aria-hidden="true"></span>
                   </button>
                 </th>
@@ -111,6 +107,7 @@
                 <th scope="col">Activity Name</th>
                 <th scope="col">Risk ID</th>
                 <th scope="col">Risk Name</th>
+                <th scope="col">Shape</th>
               </tr>
             </thead>
             <tbody></tbody>

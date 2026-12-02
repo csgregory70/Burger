@@ -27,8 +27,8 @@ body { margin: 0; }
 .masthead h1 { flex: 1; min-width: 0; color: #627780; font-size: 1rem; font-weight: 400; text-align: center; }
 .masthead button { flex-shrink: 0; padding: 10px; border: 1px solid #bacbd1; border-radius: 6px; background: #fff; color: #172c39; white-space: nowrap; }
 .schedule-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .75rem; margin-bottom: .75rem; }
-.schedule-panels > details { padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: white; }
-.schedule-panels summary { cursor: pointer; }
+.schedule-panels > details, .sheet-filters { padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: white; }
+.schedule-panels summary, .sheet-filters summary { cursor: pointer; }
 #schedule-picker-controls, .uncertainty-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; margin-top: .75rem; }
 #schedule-picker-controls label, .uncertainty-controls label { display: grid; gap: .25rem; max-width: 100%; color: var(--muted); }
 #schedule-picker-controls button, #schedule-picker-controls select, .uncertainty-controls select { min-height: 2.75rem; padding: .45rem .6rem; border: 1px solid #a3b1c1; border-radius: .35rem; background: white; color: var(--ink); font: inherit; }
@@ -47,18 +47,13 @@ nav button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--
 .table-scroll { overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: .55rem; }
 #register-view { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem; }
 #grid, #schedule-grid { max-height: 67vh; }
-#activity-uncertainty-grid { max-height: 67vh; }
-.activity-uncertainty-filter { display: inline-flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
-.activity-uncertainty-filter input, #schedule-filters input { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; }
+.sheet-filters input, .activity-shape { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .3rem; }
 #schedule-filters { grid-column: 1 / -1; }
-#schedule-filter-hint { margin-top: .5rem; color: var(--muted); font-size: .9rem; }
-.schedule-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; margin-top: .5rem; }
-#schedule-filters label { display: grid; gap: .25rem; min-width: 0; color: var(--muted); }
-#schedule-filters input { width: 100%; min-width: 0; }
-#activity-uncertainty-grid table { width: max-content; min-width: 100%; }
-#activity-uncertainty-grid thead { position: sticky; top: 0; }
-#activity-uncertainty-grid :is(th, td) { white-space: nowrap; border-right: 1px solid var(--line); }
-#activity-uncertainty-grid td:nth-child(n+5) { text-align: right; font-variant-numeric: tabular-nums; }
+#register-filters { margin-bottom: .75rem; }
+.filter-hint { margin-top: .5rem; color: var(--muted); font-size: .9rem; }
+.filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; margin-top: .5rem; }
+.filter-fields label { display: grid; gap: .25rem; min-width: 0; color: var(--muted); }
+.filter-fields input { width: 100%; min-width: 0; }
 .masthead button:disabled { color: var(--muted); cursor: default; opacity: .65; }
 #schedule-grid table { width: max-content; min-width: 100%; }
 #schedule-grid :is(th, td) { white-space: nowrap; overflow-wrap: normal; }
@@ -91,10 +86,6 @@ thead th { color: white; background: #435a70; }
 .register .risk-id-cell { background: #fff; }
 .register .collapsed-summary, .register.has-collapsed-groups .risk-id-cell { vertical-align: middle; }
 .risk-id-label { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }
-#toggle-all { display: grid; align-self: center; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: .25rem; }
-#toggle-all:hover { background: #e8eff5; }
-.register-tab { display: flex; }
-#toggle-all:not([hidden]) + [data-view="register"] { padding-inline-start: .25rem; }
 .round-action { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: .16rem solid currentColor; border-radius: 50%; background: white; color: var(--ink); }
 .round-action:hover { background: var(--ink); color: white; border-color: var(--ink); }
 .add-risk { margin-top: .35rem; }
@@ -179,17 +170,16 @@ td[data-matrix-color], .register select[data-matrix-color] { background: var(--m
 
 @page { size: landscape; }
 @media print {
-  .activity-uncertainty-filter { display: none; }
-  .schedule-panels { display: none; }
+  .schedule-panels, .sheet-filters { display: none; }
   body { background: white; }
   .masthead { padding: 12px 0; }
   .masthead h1 { text-align: right; }
-  .masthead button, #schedule-inputs, nav, #toggle-all, .add-risk, #risk-row-actions, .row-action-menu, .schedule-activity-actions, .register input, .register select, .register textarea { display: none; }
+  .masthead button, #schedule-inputs, nav, .add-risk, #risk-row-actions, .row-action-menu, .schedule-activity-actions, .register input, .register select, .register textarea { display: none; }
   .risk-print { display: block; }
   .workspace { padding: 12px 0; }
   .table-scroll { overflow: visible; }
   #register-view { display: block; }
-  #grid, #schedule-grid, #activity-uncertainty-grid { max-height: none; }
+  #grid, #schedule-grid { max-height: none; }
   .register, .matrix-card table { width: 100%; min-width: 0; }
   .matrix-card summary { display: block; }
   .matrix-card thead th { min-width: 3.75rem; }
